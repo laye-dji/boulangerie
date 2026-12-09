@@ -1,0 +1,112 @@
+import React, { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import Login from './pages/Login';
+import DashboardAdmin from './pages/DashboardAdmin';
+import DashboardBoutique from './pages/DashboardBoutique';
+import Stock from './pages/Stock';
+import Ventes from './pages/Ventes';
+import Recettes from './pages/Recettes';
+import Navbar from './components/Navbar';
+import { User } from './api';
+import Boutiques from './pages/Boutiques';
+import Utilisateurs from './pages/Utilisateurs';
+import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
+
+
+export const AuthContext = React.createContext<{
+  user: User | null;
+  setUser: (u: User | null) => void;
+}>({ user: null, setUser: () => {} });
+
+function RequireAuth({ children, role }: { children: JSX.Element; role?: string }) {
+  const { user } = React.useContext(AuthContext);
+  if (!user) return <Navigate to="/login" />;
+  if (role && user.role !== role) return <Navigate to="/" />;
+  return children;
+}
+
+function Layout({ children }: { children: JSX.Element }) {
+  return (
+    <>
+      <Navbar />
+      <main style={{ minHeight: 'calc(100vh - 60px)', background: '#faf7f4' }}>
+        {children}
+      </main>
+    </>
+  );
+}
+
+function HomeRedirect() {
+  const { user } = React.useContext(AuthContext);
+  if (!user) return <Navigate to="/login" />;
+  return user.role === 'super_admin'
+    ? <Navigate to="/admin" />
+    : <Navigate to="/boutique" />;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(() => {
+    const raw = localStorage.getItem('user');
+    return raw ? JSON.parse(raw) : null;
+  });
+
+  return (
+    <AuthContext.Provider value={{ user, setUser }}>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+<Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/" element={<HomeRedirect />} />
+            <Route path="/register" element={<Register />} />
+
+          <Route path="/admin" element={
+            <RequireAuth role="super_admin">
+              <Layout><DashboardAdmin /></Layout>
+            </RequireAuth>
+          } />
+
+          <Route path="/boutique" element={
+            <RequireAuth>
+              <Layout><DashboardBoutique /></Layout>
+            </RequireAuth>
+          } />
+
+          <Route path="/stock" element={
+            <RequireAuth>
+              <Layout><Stock /></Layout>
+            </RequireAuth>
+          } />
+
+          <Route path="/recettes" element={
+            <RequireAuth>
+              <Layout><Recettes /></Layout>
+            </RequireAuth>
+          } />
+
+          <Route path="/ventes" element={
+            <RequireAuth>
+              <Layout><Ventes /></Layout>
+            </RequireAuth>
+          } />
+
+          <Route path="/boutiques" element={
+  <RequireAuth role="super_admin">
+    <Layout><Boutiques /></Layout>
+  </RequireAuth>
+} />
+
+<Route path="/utilisateurs" element={
+  <RequireAuth role="super_admin">
+    <Layout><Utilisateurs /></Layout>
+  </RequireAuth>
+} />
+
+          <Route path="*" element={<Navigate to="/" />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthContext.Provider>
+  );
+}
