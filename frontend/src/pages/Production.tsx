@@ -1,0 +1,893 @@
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  productionApi, recetteApi, stockApi,
+  produitApi, chargeApi, planApi,
+} from '../api';
+import { formatFCFA } from '../utils/currency';
+import { calculerProduction } from '../utils/production-calc';
+
+
+type Tab = 'plan' | 'mp' | 'recettes' | 'produits' | 'charges';
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'plan', label: ' Production du jour' },
+  { key: 'mp', label: ' Matières premières' },
+  { key: 'recettes', label: ' Recettes' },
+  { key: 'produits', label: ' Produits' },
+  { key: 'charges', label: ' Charges' },
+];
+
+export default function Production() {
+  const [tab, setTab] = useState<Tab>('plan');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+
+  const [matieres, setMatieres] = useState<any[]>([]);
+  const [recettes, setRecettes] = useState<any[]>([]);
+  const [produits, setProduits] = useState<any[]>([]);
+  const [charges, setCharges] = useState<any[]>([]);
+  const [plan, setPlan] = useState<Record<number, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Charge toutes les données + recettes détail (ingrédients)
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [s, r, p, c, pl] = await Promise.all([
+        stockApi.list(),
+        recetteApi.list(),
+        produitApi.list(),
+        chargeApi.list(),
+        planApi.list(date),
+      ]);
+      // Pour chaque recette, récupérer les ingrédients
+      const recettesDet = await Promise.all(
+        r.data.map((rec: any) => recetteApi.detail(rec.id).then(x => x.data))
+      );
+      setMatieres(s.data);
+      setRecettes(recettesDet);
+      setProduits(p.data);
+      setCharges(c.data);
+      const planMap: Record<number, number> = {};
+      pl.data.forEach((row: any) => { planMap[row.produit_id] = row.quantite; });
+      setPlan(planMap);
+    } catch (err: any) {
+      setError('Impossible de charger les données');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { loadAll(); }, [date]);
+
+  const calc = useMemo(
+    () => calculerProduction(produits, recettes, matieres, charges,
+      Object.entries(plan).map(([id, quantite]) => ({ produit_id: +id, quantite }))),
+    [produits, recettes, matieres, charges, plan]
+  );
+
+  const setQte = (produitId: number, q: number) => {
+    setPlan(p => ({ ...p, [produitId]: Math.max(0, Math.round(q)) }));
+  };
+
+  const savePlan = async () => {
+    try {
+      await planApi.save({
+        date_production: date,
+        items: Object.entries(plan).map(([id, quantite]) => ({
+          produit_id: +id,
+          quantite,
+        })),
+      });
+      alert('✅ Plan enregistré');
+    } catch {
+      alert('Erreur lors de l\'enregistrement');
+    }
+  };
+
+  const copyBon = () => {
+    const text = `BON DE PRODUCTION — ${date}\n\n` +
+      calc.rows.filter((r: { quantite: number; }) => r.quantite > 0)
+        .map((r: { produit: { nom: any; }; quantite: any; poids_paton_g: any; }) => `${r.produit.nom} : ${r.quantite} pièces (pâton ${r.poids_paton_g} g)`)
+        .join('\n') +
+      `\n\nMATIÈRES À SORTIR\n` +
+      calc.besoins.map((b: { matiere: { nom_produit: any; }; grammes: number; }) =>
+        `${b.matiere.nom_produit} : ${(b.grammes / 1000).toFixed(2)} kg`
+      ).join('\n') +
+      `\n\nCA prévu : ${formatFCFA(calc.total_ca)} | Coût : ${formatFCFA(calc.total_cout)} | Marge : ${formatFCFA(calc.total_marge)}`;
+    navigator.clipboard.writeText(text)
+      .then(() => alert('📋 Bon copié'))
+      .catch(() => alert('Copie refusée'));
+  };
+
+  if (loading) return <div className="page-container">Chargement...</div>;
+
+  return (
+    <div className="page-container">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title"> Production du jour</h1>
+          <p className="page-subtitle">
+            Coûts, rendements et conformité calculés à partir de vos matières premières
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
+          <div>
+            <label className="form-label" style={{ marginTop: 0 }}>Date</label>
+            <input type="date" value={date}
+              onChange={e => setDate(e.target.value)}
+              className="form-input" style={{ width: 'auto' }} />
+          </div>
+        </div>
+      </div>
+
+      {error && <div className="error-box">{error}</div>}
+
+      {/* Tabs */}
+      <div className="filter-bar" style={{ marginBottom: 24 }}>
+        {TABS.map(t => (
+          <button key={t.key}
+            onClick={() => setTab(t.key)}
+            className={`filter-chip ${tab === t.key ? 'active' : ''}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'plan' && <TabPlan calc={calc} plan={plan} setQte={setQte} onSave={savePlan} onCopy={copyBon} />}
+      {tab === 'mp' && <TabMatieres matieres={matieres} onReload={loadAll} />}
+      {tab === 'recettes' && <TabRecettes recettes={recettes} matieres={matieres} onReload={loadAll} />}
+      {tab === 'produits' && <TabProduits produits={produits} recettes={recettes} onReload={loadAll} />}
+      {tab === 'charges' && <TabCharges charges={charges} onReload={loadAll} />}
+    </div>
+  );
+}
+
+/* ============================================================
+   TAB 1 — Production du jour (le tableau principal)
+   ============================================================ */
+function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
+  const nonConformes = calc.rows.filter((r: any) => r.conforme === false && r.quantite > 0);
+  const margeMax = Math.max(...calc.rows.map((r: any) => Math.abs(r.marge_unitaire)), 1);
+
+  return (
+    <>
+      {nonConformes.length > 0 && (
+        <div style={{
+          borderLeft: '4px solid var(--color-danger)',
+          background: '#FDECEA',
+          padding: '12px 16px',
+          borderRadius: 8,
+          marginBottom: 16,
+        }}>
+          <strong>⚠️ Non conforme à l'homologation :</strong>{' '}
+          {nonConformes.map((r: any) => r.produit.nom).join(', ')}.
+          Augmentez le poids du pâton ou revenez au prix homologué.
+        </div>
+      )}
+
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-label">Chiffre d'affaires prévu</div>
+          <div className="stat-value" style={{ fontSize: 20 }}>{formatFCFA(calc.total_ca)}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Coût de revient</div>
+          <div className="stat-value" style={{ fontSize: 20 }}>{formatFCFA(calc.total_cout)}</div>
+          <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+            {formatFCFA(calc.total_matiere)} mat. + {formatFCFA(calc.total_charges)} charges
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Marge prévue</div>
+          <div className="stat-value" style={{
+            fontSize: 20,
+            color: calc.total_marge < 0 ? 'var(--color-danger)' : 'var(--color-success)',
+          }}>
+            {formatFCFA(calc.total_marge)}
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+            {calc.total_ca > 0 ? Math.round((calc.total_marge / calc.total_ca) * 100) : 0}% du CA
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Farine nécessaire</div>
+          <div className="stat-value" style={{ fontSize: 20 }}>
+            {calc.farine_kg.toFixed(2)} kg
+          </div>
+        </div>
+      </div>
+
+      <div className="table-wrap" style={{ marginBottom: 16 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Produit</th>
+              <th>Quantité</th>
+              <th>Pâton</th>
+              <th>Poids cuit</th>
+              <th>Coût mat./pce</th>
+              <th>Coût revient/pce</th>
+              <th>Prix</th>
+              <th>Marge/pce</th>
+              <th>Marge totale</th>
+              <th>Homologation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {calc.rows.length === 0 ? (
+              <tr><td colSpan={10} style={{ textAlign: 'center', padding: 32, color: 'var(--color-text-muted)' }}>
+                Aucun produit. Créez d'abord un produit dans l'onglet "Produits".
+              </td></tr>
+            ) : calc.rows.map((r: any) => (
+              <tr key={r.produit.id}>
+                <td data-label="Produit"><strong>{r.produit.nom}</strong></td>
+                <td data-label="Quantité">
+                  <input
+                    type="number" min="0"
+                    value={plan[r.produit.id] || ''}
+                    onChange={e => setQte(r.produit.id, +e.target.value)}
+                    placeholder="0"
+                    className="form-input"
+                    style={{ width: 80, padding: '6px 8px', fontSize: 14 }}
+                  />
+                </td>
+                <td data-label="Pâton">{r.poids_paton_g} g</td>
+                <td data-label="Poids cuit">
+                  {Math.round(r.poids_cuit_g)} g
+                  {r.produit.poids_homologue_g > 0 && (
+                    <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                      {' '}/ {r.produit.poids_homologue_g}
+                    </span>
+                  )}
+                </td>
+                <td data-label="Coût mat.">{formatFCFA(r.cout_matiere)}</td>
+                <td data-label="Coût revient">{formatFCFA(r.cout_revient)}</td>
+                <td data-label="Prix">{formatFCFA(r.produit.prix_vente)}</td>
+                <td data-label="Marge/pce">
+                  <span style={{ color: r.marge_unitaire < 0 ? 'var(--color-danger)' : undefined }}>
+                    {formatFCFA(r.marge_unitaire)}
+                  </span>
+                  <div style={{
+                    height: 4, background: '#eee', borderRadius: 2, marginTop: 4,
+                  }}>
+                    <div style={{
+                      height: '100%',
+                      width: `${Math.abs(r.marge_unitaire) / margeMax * 100}%`,
+                      background: r.marge_unitaire < 0 ? 'var(--color-danger)' : 'var(--color-success)',
+                      borderRadius: 2,
+                    }} />
+                  </div>
+                </td>
+                <td data-label="Marge totale" style={{
+                  color: r.marge_totale < 0 ? 'var(--color-danger)' : undefined,
+                  fontWeight: 700,
+                }}>
+                  {formatFCFA(r.marge_totale)}
+                </td>
+                <td data-label="Homologation">
+                  {r.conforme === null ? (
+                    <span className="badge badge-neutral">Prix libre</span>
+                  ) : r.conforme ? (
+                    <span className="badge badge-success">✓ Conforme</span>
+                  ) : (
+                    <span className="badge badge-danger">✗ Non conforme</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
+        <button onClick={onSave} className="btn-primary" style={{ width: 'auto' }}>
+          💾 Enregistrer le plan
+        </button>
+        <button onClick={onCopy} className="btn-secondary">
+          📋 Copier le bon de production
+        </button>
+      </div>
+
+      <div className="grid-2col">
+        <div className="card">
+          <h2 style={{ fontSize: 16, margin: '0 0 16px 0' }}>🌾 Besoins matières premières</h2>
+          {calc.besoins.length === 0 ? (
+            <p style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>
+              Saisissez des quantités à produire
+            </p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr><th>Matière</th><th>Quantité</th><th>Coût</th></tr>
+              </thead>
+              <tbody>
+                {calc.besoins.map((b: any) => (
+                  <tr key={b.matiere.id}>
+                    <td data-label="Matière">{b.matiere.nom_produit}</td>
+                    <td data-label="Quantité">
+                      {(b.grammes / 1000).toFixed(2)} kg
+                      <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                        {' '}({(b.grammes / b.matiere.poids_unite_g).toFixed(2)} × {b.matiere.unite})
+                      </span>
+                    </td>
+                    <td data-label="Coût">{formatFCFA(b.cout)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="card">
+          <h2 style={{ fontSize: 16, margin: '0 0 16px 0' }}>📈 Rendements</h2>
+          <table className="data-table">
+            <thead>
+              <tr><th>Produit</th><th>Pièces/sac</th><th>CA/sac</th><th>Marge/sac</th></tr>
+            </thead>
+            <tbody>
+              {calc.rows.map((r: any) => (
+                <tr key={r.produit.id}>
+                  <td data-label="Produit">{r.produit.nom}</td>
+                  <td data-label="Pièces/sac">{Math.floor(r.pieces_par_sac)}</td>
+                  <td data-label="CA/sac">
+                    {formatFCFA(Math.floor(r.pieces_par_sac) * r.produit.prix_vente)}
+                  </td>
+                  <td data-label="Marge/sac" style={{
+                    color: r.marge_unitaire < 0 ? 'var(--color-danger)' : undefined,
+                  }}>
+                    {formatFCFA(Math.floor(r.pieces_par_sac) * r.marge_unitaire)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ marginTop: 12, fontSize: 14 }}>
+            Marge sur matières couvre{' '}
+            <strong style={{
+              color: calc.couverture_charges < 1 ? 'var(--color-danger)' : 'var(--color-success)',
+            }}>
+              {Math.round(calc.couverture_charges * 100)}%
+            </strong>{' '}
+            des charges du jour.
+          </p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ============================================================
+   TAB 2 — Matières premières
+   ============================================================ */
+function TabMatieres({ matieres, onReload }: any) {
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [form, setForm] = useState({ nom_produit: '', unite: 'sac 50kg', poids_unite_g: 1000, prix_unitaire: 0, est_farine: false, seuil_alerte: 0, quantite: 0 });
+  const [submitting, setSubmitting] = useState(false);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ nom_produit: '', unite: 'kg', poids_unite_g: 1000, prix_unitaire: 0, est_farine: false, seuil_alerte: 0, quantite: 0 });
+    setShowModal(true);
+  };
+  const openEdit = (m: any) => {
+    setEditing(m);
+    setForm({
+      nom_produit: m.nom_produit, unite: m.unite,
+      poids_unite_g: Number(m.poids_unite_g), prix_unitaire: Number(m.prix_unitaire),
+      est_farine: !!m.est_farine, seuil_alerte: Number(m.seuil_alerte), quantite: Number(m.quantite),
+    });
+    setShowModal(true);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      if (editing) {
+        await stockApi.update(editing.id, form);
+      } else {
+        await stockApi.create(form);
+      }
+      setShowModal(false);
+      onReload();
+    } catch { alert('Erreur'); }
+    finally { setSubmitting(false); }
+  };
+
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+          Indiquez le prix réel que vous payez pour chaque unité d'achat.
+        </p>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+          ➕ Ajouter une matière
+        </button>
+      </div>
+
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Matière</th><th>Unité</th><th>Poids (g)</th>
+              <th>Prix unité</th><th>Prix au kg</th><th>Farine</th>
+              <th>Stock</th><th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {matieres.map((m: any) => (
+              <tr key={m.id}>
+                <td data-label="Matière"><strong>{m.nom_produit}</strong></td>
+                <td data-label="Unité">{m.unite}</td>
+                <td data-label="Poids">{m.poids_unite_g} g</td>
+                <td data-label="Prix unité">{formatFCFA(m.prix_unitaire)}</td>
+                <td data-label="Prix au kg">{formatFCFA((Number(m.prix_unitaire) / Number(m.poids_unite_g)) * 1000)}</td>
+                <td data-label="Farine">
+                  {m.est_farine ? <span className="badge badge-success">Oui</span> : '—'}
+                </td>
+                <td data-label="Stock">{m.quantite} {m.unite}</td>
+                <td data-label="Actions" style={{ textAlign: 'right' }}>
+                  <button onClick={() => openEdit(m)} className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: 13 }}>✏️</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {showModal && (
+        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">{editing ? 'Modifier' : 'Nouvelle'} matière</h2>
+              <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
+            </div>
+            <form onSubmit={submit}>
+              <label className="form-label">Nom</label>
+              <input required value={form.nom_produit}
+                onChange={e => setForm({ ...form, nom_produit: e.target.value })}
+                className="form-input" />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label className="form-label">Unité d'achat</label>
+                  <input required value={form.unite}
+                    onChange={e => setForm({ ...form, unite: e.target.value })}
+                    placeholder="sac 50 kg" className="form-input" />
+                </div>
+                <div>
+                  <label className="form-label">Poids unité (g)</label>
+                  <input type="number" required value={form.poids_unite_g}
+                    onChange={e => setForm({ ...form, poids_unite_g: +e.target.value })}
+                    className="form-input" />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label className="form-label">Prix unité (FCFA)</label>
+                  <input type="number" required value={form.prix_unitaire}
+                    onChange={e => setForm({ ...form, prix_unitaire: +e.target.value })}
+                    className="form-input" />
+                </div>
+                <div>
+                  <label className="form-label">Stock actuel</label>
+                  <input type="number" value={form.quantite}
+                    onChange={e => setForm({ ...form, quantite: +e.target.value })}
+                    className="form-input" />
+                </div>
+              </div>
+              <label style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 16, cursor: 'pointer' }}>
+                <input type="checkbox" checked={form.est_farine}
+                  onChange={e => setForm({ ...form, est_farine: e.target.checked })}
+                  style={{ width: 20, height: 20 }} />
+                <span style={{ fontSize: 14, fontWeight: 600 }}>C'est de la farine (base des recettes)</span>
+              </label>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
+                <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
+                  {submitting ? '...' : '✅ Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================
+   TAB 3 — Recettes (ingrédients en g pour 1 kg de farine)
+   ============================================================ */
+function TabRecettes({ recettes, matieres, onReload }: any) {
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [form, setForm] = useState({ nom: '', description: '', ingredients: [] as any[] });
+  const [submitting, setSubmitting] = useState(false);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ nom: '', description: '', ingredients: [{ stock_id: 0, quantite: 1000 }] });
+    setShowModal(true);
+  };
+  const openEdit = (r: any) => {
+    setEditing(r);
+    setForm({
+      nom: r.nom, description: r.description || '',
+      ingredients: (r.ingredients || []).map((i: any) => ({
+        stock_id: i.stock_id, quantite: Number(i.quantite),
+      })),
+    });
+    setShowModal(true);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const valid = form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0);
+      if (valid.length === 0) { alert('Au moins un ingrédient valide'); return; }
+      await recetteApi.create({
+        nom: form.nom, description: form.description,
+        prix_vente: 0, quantite_produite: 0,
+        ingredients: valid,
+      });
+      setShowModal(false);
+      onReload();
+    } catch { alert('Erreur'); }
+    finally { setSubmitting(false); }
+  };
+
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+          Quantités pour 1 kg de farine. Le coût de chaque recette est calculé automatiquement.
+        </p>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+          ➕ Nouvelle recette
+        </button>
+      </div>
+
+      <div className="grid-cards">
+        {recettes.map((r: any) => {
+          const totalG = (r.ingredients || []).reduce((s: number, i: any) => s + Number(i.quantite), 0);
+          return (
+            <div key={r.id} className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start' }}>
+                <h3 style={{ margin: 0 }}>{r.nom}</h3>
+                <button onClick={() => openEdit(r)} className="btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: 12 }}>✏️</button>
+              </div>
+              {r.description && <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>{r.description}</p>}
+              <div style={{ marginTop: 12, fontSize: 13 }}>
+                <strong>Total pâte :</strong> {(totalG / 1000).toFixed(2)} kg pour 1 kg de farine
+              </div>
+              <div style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-muted)' }}>
+                {(r.ingredients || []).length} ingrédient(s)
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {showModal && (
+        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: 620 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">{editing ? 'Modifier' : 'Nouvelle'} recette</h2>
+              <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
+            </div>
+            <form onSubmit={submit}>
+              <label className="form-label">Nom</label>
+              <input required value={form.nom}
+                onChange={e => setForm({ ...form, nom: e.target.value })}
+                className="form-input" />
+              <label className="form-label">Description</label>
+              <input value={form.description}
+                onChange={e => setForm({ ...form, description: e.target.value })}
+                className="form-input" />
+              <label className="form-label">Ingrédients (grammes pour 1 kg de farine)</label>
+              {form.ingredients.map((ing, idx) => (
+                <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <select value={ing.stock_id}
+                    onChange={e => {
+                      const next = [...form.ingredients];
+                      next[idx].stock_id = +e.target.value;
+                      setForm({ ...form, ingredients: next });
+                    }}
+                    className="form-input" style={{ flex: 2 }}>
+                    <option value={0}>-- Choisir --</option>
+                    {matieres.map((m: any) => (
+                      <option key={m.id} value={m.id}>{m.nom_produit}</option>
+                    ))}
+                  </select>
+                  <input type="number" min="0" value={ing.quantite}
+                    onChange={e => {
+                      const next = [...form.ingredients];
+                      next[idx].quantite = +e.target.value;
+                      setForm({ ...form, ingredients: next });
+                    }}
+                    className="form-input" style={{ flex: 1 }} />
+                  <button type="button" onClick={() => {
+                    setForm({ ...form, ingredients: form.ingredients.filter((_, i) => i !== idx) });
+                  }} className="btn-logout" style={{ padding: '6px 10px' }}>🗑️</button>
+                </div>
+              ))}
+              <button type="button" onClick={() => setForm({
+                ...form,
+                ingredients: [...form.ingredients, { stock_id: 0, quantite: 0 }],
+              })} className="btn-secondary" style={{ marginTop: 8 }}>
+                ➕ Ajouter un ingrédient
+              </button>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
+                <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
+                  {submitting ? '...' : '✅ Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================
+   TAB 4 — Produits
+   ============================================================ */
+function TabProduits({ produits, recettes, onReload }: any) {
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [form, setForm] = useState({ recette_id: 0, nom: '', poids_paton_g: 100, perte_cuisson_pct: 12, prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0 });
+  const [submitting, setSubmitting] = useState(false);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ recette_id: recettes[0]?.id ?? 0, nom: '', poids_paton_g: 100, perte_cuisson_pct: 12, prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0 });
+    setShowModal(true);
+  };
+  const openEdit = (p: any) => {
+    setEditing(p);
+    setForm({
+      recette_id: p.recette_id, nom: p.nom,
+      poids_paton_g: Number(p.poids_paton_g), perte_cuisson_pct: Number(p.perte_cuisson_pct),
+      prix_vente: Number(p.prix_vente),
+      poids_homologue_g: Number(p.poids_homologue_g), prix_homologue: Number(p.prix_homologue),
+    });
+    setShowModal(true);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.recette_id) { alert('Choisis une recette'); return; }
+    setSubmitting(true);
+    try {
+      if (editing) await produitApi.update(editing.id, form);
+      else await produitApi.create(form);
+      setShowModal(false);
+      onReload();
+    } catch { alert('Erreur'); }
+    finally { setSubmitting(false); }
+  };
+
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+          Pour les pains homologués, renseignez le poids et le prix fixés (0 = prix libre).
+        </p>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }} disabled={recettes.length === 0}>
+          ➕ Ajouter un produit
+        </button>
+      </div>
+
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Produit</th><th>Recette</th><th>Pâton</th>
+              <th>Perte cuisson</th><th>Prix vente</th>
+              <th>Poids homologué</th><th>Prix homologué</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {produits.map((p: any) => (
+              <tr key={p.id}>
+                <td data-label="Produit"><strong>{p.nom}</strong></td>
+                <td data-label="Recette">{p.recette_nom}</td>
+                <td data-label="Pâton">{p.poids_paton_g} g</td>
+                <td data-label="Perte">{p.perte_cuisson_pct}%</td>
+                <td data-label="Prix vente">{formatFCFA(p.prix_vente)}</td>
+                <td data-label="Poids homologué">{p.poids_homologue_g > 0 ? `${p.poids_homologue_g} g` : '—'}</td>
+                <td data-label="Prix homologué">{p.prix_homologue > 0 ? formatFCFA(p.prix_homologue) : '—'}</td>
+                <td data-label="Actions" style={{ textAlign: 'right' }}>
+                  <button onClick={() => openEdit(p)} className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: 13 }}>✏️</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {showModal && (
+        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">{editing ? 'Modifier' : 'Nouveau'} produit</h2>
+              <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
+            </div>
+            <form onSubmit={submit}>
+              <label className="form-label">Nom</label>
+              <input required value={form.nom}
+                onChange={e => setForm({ ...form, nom: e.target.value })}
+                className="form-input" />
+              <label className="form-label">Recette</label>
+              <select required value={form.recette_id}
+                onChange={e => setForm({ ...form, recette_id: +e.target.value })}
+                className="form-input">
+                {recettes.map((r: any) => (
+                  <option key={r.id} value={r.id}>{r.nom}</option>
+                ))}
+              </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label className="form-label">Pâton (g)</label>
+                  <input type="number" required value={form.poids_paton_g}
+                    onChange={e => setForm({ ...form, poids_paton_g: +e.target.value })}
+                    className="form-input" />
+                </div>
+                <div>
+                  <label className="form-label">Perte cuisson (%)</label>
+                  <input type="number" required value={form.perte_cuisson_pct}
+                    onChange={e => setForm({ ...form, perte_cuisson_pct: +e.target.value })}
+                    className="form-input" />
+                </div>
+              </div>
+              <label className="form-label">Prix de vente (FCFA)</label>
+              <input type="number" required value={form.prix_vente}
+                onChange={e => setForm({ ...form, prix_vente: +e.target.value })}
+                className="form-input" />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label className="form-label">Poids homologué (g, 0=libre)</label>
+                  <input type="number" value={form.poids_homologue_g}
+                    onChange={e => setForm({ ...form, poids_homologue_g: +e.target.value })}
+                    className="form-input" />
+                </div>
+                <div>
+                  <label className="form-label">Prix homologué (0=libre)</label>
+                  <input type="number" value={form.prix_homologue}
+                    onChange={e => setForm({ ...form, prix_homologue: +e.target.value })}
+                    className="form-input" />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
+                <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
+                  {submitting ? '...' : '✅ Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================
+   TAB 5 — Charges
+   ============================================================ */
+function TabCharges({ charges, onReload }: any) {
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [form, setForm] = useState({ libelle: '', montant_jour: 0 });
+  const [submitting, setSubmitting] = useState(false);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ libelle: '', montant_jour: 0 });
+    setShowModal(true);
+  };
+  const openEdit = (c: any) => {
+    setEditing(c);
+    setForm({ libelle: c.libelle, montant_jour: Number(c.montant_jour) });
+    setShowModal(true);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      if (editing) await chargeApi.update(editing.id, form);
+      else await chargeApi.create(form);
+      setShowModal(false);
+      onReload();
+    } catch { alert('Erreur'); }
+    finally { setSubmitting(false); }
+  };
+
+  const remove = async (id: number) => {
+    if (!confirm('Supprimer cette charge ?')) return;
+    try { await chargeApi.remove(id); onReload(); } catch { alert('Erreur'); }
+  };
+
+  const total = charges.reduce((s: number, c: any) => s + Number(c.montant_jour), 0);
+
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+          Charges d'une journée de production. Réparties au prorata du poids de pâte.
+        </p>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+          ➕ Ajouter une charge
+        </button>
+      </div>
+
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Charge</th>
+              <th>Montant/jour</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {charges.map((c: any) => (
+              <tr key={c.id}>
+                <td data-label="Charge">{c.libelle}</td>
+                <td data-label="Montant">{formatFCFA(c.montant_jour)}</td>
+                <td data-label="Actions" style={{ textAlign: 'right' }}>
+                  <button onClick={() => openEdit(c)} className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: 13, marginRight: 6 }}>✏️</button>
+                  <button onClick={() => remove(c.id)} className="btn-logout"
+                    style={{ padding: '6px 12px', fontSize: 13 }}>🗑️</button>
+                </td>
+              </tr>
+            ))}
+            <tr style={{ background: '#F4EDE5', fontWeight: 700 }}>
+              <td data-label="Charge">Total du jour</td>
+              <td data-label="Montant">{formatFCFA(total)}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {showModal && (
+        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">{editing ? 'Modifier' : 'Nouvelle'} charge</h2>
+              <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
+            </div>
+            <form onSubmit={submit}>
+              <label className="form-label">Libellé</label>
+              <input required value={form.libelle}
+                onChange={e => setForm({ ...form, libelle: e.target.value })}
+                className="form-input" />
+              <label className="form-label">Montant / jour (FCFA)</label>
+              <input type="number" required value={form.montant_jour}
+                onChange={e => setForm({ ...form, montant_jour: +e.target.value })}
+                className="form-input" />
+              <div className="modal-footer">
+                <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
+                <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
+                  {submitting ? '...' : '✅ Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

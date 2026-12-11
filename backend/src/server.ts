@@ -9,8 +9,18 @@ import dashboardRoutes from './routes/dashboard.routes';
 import tenantRoutes from './routes/tenant.routes';
 import userRoutes from './routes/user.routes';
 
+import productionRoutes from './routes/production.routes';
+import suiviRoutes from './routes/suivi.routes';
+import employeeRoutes from './routes/employee.routes';
+
+import produitRoutes from './routes/produit.routes';
+import chargeRoutes from './routes/charge.routes';
+import planRoutes from './routes/plan.routes';
 dotenv.config();
 
+import bilanRoutes from './routes/bilan.routes';
+
+import invenduRoutes from './routes/invendu.routes';
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -22,6 +32,21 @@ app.use('/api/ventes', venteRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/tenants', tenantRoutes);
 app.use('/api/users', userRoutes);
+
+// ... dans la section app.use
+app.use('/api/productions', productionRoutes);
+app.use('/api/suivi', suiviRoutes);
+app.use('/api/employees', employeeRoutes);
+
+// ...
+app.use('/api/produits', produitRoutes);
+app.use('/api/charges', chargeRoutes);
+app.use('/api/plan', planRoutes);
+
+app.use('/api/invendus', invenduRoutes);
+
+// ...
+app.use('/api/bilans', bilanRoutes);
 
 app.get('/', (_req, res) => res.json({ status: 'API OK' }));
 

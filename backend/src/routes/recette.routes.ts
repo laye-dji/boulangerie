@@ -40,9 +40,8 @@ router.get('/:id', async (req, res) => {
 // Créer une recette + calcul auto du coût
 router.post('/', async (req, res) => {
   const tenantId = (req as any).tenantId;
-  const { nom, description, prix_vente, ingredients } = req.body;
+  const { nom, description, prix_vente, quantite_produite, ingredients } = req.body;
 
-  // Calcul du coût
   let cout = 0;
   for (const ing of ingredients) {
     const [s]: any = await pool.query(
@@ -54,8 +53,10 @@ router.post('/', async (req, res) => {
   }
 
   const [result]: any = await pool.query(
-    'INSERT INTO recettes (tenant_id, nom, description, cout_production, prix_vente) VALUES (?, ?, ?, ?, ?)',
-    [tenantId, nom, description ?? null, cout, prix_vente ?? 0]
+    `INSERT INTO recettes
+       (tenant_id, nom, description, cout_production, prix_vente, quantite_produite)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [tenantId, nom, description ?? null, cout, prix_vente ?? 0, quantite_produite ?? 0]
   );
 
   for (const ing of ingredients) {
@@ -65,7 +66,12 @@ router.post('/', async (req, res) => {
     );
   }
 
-  res.status(201).json({ message: 'Recette créée', id: result.insertId, cout_production: cout });
+  res.status(201).json({
+    message: 'Recette créée',
+    id: result.insertId,
+    cout_production: cout,
+    quantite_produite: quantite_produite ?? 0,
+  });
 });
 
 export default router;

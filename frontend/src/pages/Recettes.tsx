@@ -21,12 +21,13 @@ export default function Recettes() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
 
-  const [form, setForm] = useState({
-    nom: '',
-    description: '',
-    prix_vente: 0,
-    ingredients: [{ stock_id: 0, quantite: 1 }] as Ingredient[],
-  });
+ const [form, setForm] = useState({
+  nom: '',
+  description: '',
+  prix_vente: 0,
+  quantite_produite: 0,
+  ingredients: [{ stock_id: 0, quantite: 1 }] as Ingredient[],
+});
 
   const load = async () => {
     try {
@@ -79,11 +80,13 @@ export default function Recettes() {
         description: form.description,
         prix_vente: form.prix_vente,
         ingredients: validIngredients,
+        quantite_produite: form.quantite_produite,
       });
       setForm({
         nom: '',
         description: '',
         prix_vente: 0,
+        quantite_produite: 0,
         ingredients: [{ stock_id: 0, quantite: 1 }],
       });
       setShowForm(false);
@@ -190,7 +193,16 @@ export default function Recettes() {
           <button type="button" onClick={addIngredient} style={styles.secondaryBtn}>
             ➕ Ajouter un ingrédient
           </button>
-
+<div style={{ flex: 1 }}>
+  <label style={styles.label}>Quantité par production</label>
+  <input
+    required type="number" min="0" step="1"
+    value={form.quantite_produite}
+    onChange={e => setForm({ ...form, quantite_produite: +e.target.value })}
+    placeholder="Ex: 50"
+    style={styles.input}
+  />
+</div>
           <div style={styles.summary}>
             <div>
               <span style={styles.summaryLabel}>Coût de production :</span>
@@ -228,23 +240,26 @@ export default function Recettes() {
               {r.description && (
                 <p style={styles.desc}>{r.description}</p>
               )}
-              <div style={styles.stats }>
-                
-                <div>
-                  <div style={styles.statLabel}>Coût</div>
-                  <div style={styles.statValue}>{Number(r.cout_production).toFixed(2)} FCFA</div>
-                </div>
-                <div>
-                  <div style={styles.statLabel}>Prix vente</div>
-                  <div style={styles.statValue}>{Number(r.prix_vente).toFixed(2)} FCFA </div>
-                </div>
-                <div>
-                  <div style={styles.statLabel}>Marge</div>
-                  <div style={{ ...styles.statValue, color: margeR >= 0 ? '#27ae60' : '#c0392b' }}>
-                    {margeRPct.toFixed(0)}%
-                  </div>
-                </div>
-              </div>
+        <div style={styles.stats}>
+  <div>
+    <div style={styles.statLabel}>Production</div>
+    <div style={styles.statValue}>{r.quantite_produite} u.</div>
+  </div>
+  <div>
+    <div style={styles.statLabel}>Coût</div>
+    <div style={styles.statValue}>{formatFCFA(r.cout_production)}</div>
+  </div>
+  <div>
+    <div style={styles.statLabel}>Prix vente</div>
+    <div style={styles.statValue}>{formatFCFA(r.prix_vente)}</div>
+  </div>
+  <div>
+    <div style={styles.statLabel}>Marge</div>
+    <div style={{ ...styles.statValue, color: margeR >= 0 ? '#27ae60' : '#c0392b' }}>
+      {margeRPct.toFixed(0)}%
+    </div>
+  </div>
+</div>
             </div>
           );
         })}

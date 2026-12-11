@@ -103,20 +103,23 @@ export default function Navbar() {
 
   const isSuperAdmin = user.role === 'super_admin';
 
-  const links = [
-    ...(isSuperAdmin
-      ? [{ to: '/admin', label: 'Vue globale',  }]
-      : [{ to: '/boutique', label: 'Ma boutique',}]),
-    { to: '/stock', label: 'Stock',  },
-    { to: '/recettes', label: 'Recettes',  },
-    { to: '/ventes', label: 'Ventes',  },
-    ...(isSuperAdmin
-      ? [
-          { to: '/boutiques', label: 'Boutiques',  },
-          { to: '/utilisateurs', label: 'Utilisateurs',  },
-        ]
-      : []),
-  ];
+ const links = [
+  ...(isSuperAdmin
+    ? [
+        { to: '/admin', label: 'Vue globale',  },
+        { to: '/suivi', label: 'Suivi',},
+        { to: '/carte', label: 'Carte',  },
+        { to: '/boutiques', label: 'Boutiques', },
+        { to: '/utilisateurs', label: 'Utilisateurs',  },
+      ]
+    : [
+        { to: '/boutique', label: 'Ma boutique', },
+        { to: '/production', label: 'Production',  },
+        { to: '/ventes', label: 'Ventes',  },
+        { to: '/bilan', label: 'Bilan', }, 
+        { to: '/employes', label: 'Équipe', },
+      ]),
+];
 
   const initial = user.nom.charAt(0).toUpperCase();
   const roleLabel =

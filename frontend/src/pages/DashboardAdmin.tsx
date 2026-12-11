@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { dashboardApi } from '../api';
+import { formatFCFA } from '../utils/currency';
 
 export default function DashboardAdmin() {
   const [data, setData] = useState<any>(null);
@@ -19,10 +20,12 @@ export default function DashboardAdmin() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 32 }}>
+      <div className="stats-grid">
         <div className="stat-card">
           <div className="stat-label">CA global du jour</div>
-          <div className="stat-value">{Number(data.ca_global_jour).toFixed(2)} €</div>
+          <div className="stat-value" style={{ fontSize: 26 }}>
+            {formatFCFA(data.ca_global_jour)}
+          </div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Boutiques actives</div>
@@ -30,42 +33,26 @@ export default function DashboardAdmin() {
         </div>
       </div>
 
-      <h2 style={{ fontSize: 18, marginBottom: 16, fontWeight: 700 }}>Détail par boutique</h2>
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <h2 style={{ fontSize: 20, marginBottom: 16 }}>Détail par boutique</h2>
+      <div className="table-wrap">
+        <table className="data-table">
           <thead>
             <tr>
-              {['Boutique', 'CA du jour', 'Alertes stock'].map(h => (
-                <th key={h} style={{
-                  padding: '14px 20px',
-                  background: '#F4EDE5',
-                  textAlign: 'left',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: 'var(--color-text-muted)',
-                  textTransform: 'uppercase',
-                  letterSpacing: 0.5,
-                }}>{h}</th>
-              ))}
+              <th>Boutique</th>
+              <th>CA du jour</th>
+              <th>Alertes stock</th>
             </tr>
           </thead>
           <tbody>
             {data.boutiques.map((b: any) => (
-              <tr key={b.tenant_id} style={{ borderTop: '1px solid var(--color-border)' }}>
-                <td style={{ padding: '14px 20px', fontWeight: 600 }}>{b.nom}</td>
-                <td style={{ padding: '14px 20px' }}>{Number(b.ca_jour).toFixed(2)} €</td>
-                <td style={{ padding: '14px 20px' }}>
+              <tr key={b.tenant_id}>
+                <td data-label="Boutique"><strong>{b.nom}</strong></td>
+                <td data-label="CA du jour">{formatFCFA(b.ca_jour)}</td>
+                <td data-label="Alertes">
                   {b.alertes > 0 ? (
-                    <span style={{
-                      padding: '3px 10px',
-                      background: '#FDECEA',
-                      color: 'var(--color-danger)',
-                      borderRadius: 10,
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}>⚠️ {b.alertes}</span>
+                    <span className="badge badge-danger">⚠️ {b.alertes}</span>
                   ) : (
-                    <span style={{ color: 'var(--color-success)', fontSize: 13 }}>✓ OK</span>
+                    <span className="badge badge-success">✓ OK</span>
                   )}
                 </td>
               </tr>

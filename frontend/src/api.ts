@@ -18,12 +18,15 @@ export const authApi = {
   login: (email: string, password: string) =>
     api.post<{ token: string; user: User }>('/auth/login', { email, password }),
   register: (data: {
-    email: string;
-    password: string;
-    nom: string;
-    boulangerie_nom: string;
-    boulangerie_adresse?: string;
-  }) => api.post<{ token: string; user: User }>('/auth/register', data),
+  email: string;
+  password: string;
+  nom: string;
+  boulangerie_nom: string;
+  boulangerie_adresse?: string;
+  suivi?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+}) => api.post<{ token: string; user: User }>('/auth/register', data),
   forgotPassword: (email: string) =>
     api.post<{ message: string }>('/auth/forgot-password', { email }),
   resetPassword: (token: string, password: string) =>
@@ -67,6 +70,65 @@ export const userApi = {
   resetPassword: (id: number, password: string) =>
     api.put(`/users/${id}/password`, { password }),
   remove: (id: number) => api.delete(`/users/${id}`),
+};
+
+export const productionApi = {
+  list: (date?: string) => api.get('/productions', { params: { date } }),
+  create: (data: { recette_id: number; quantite: number; date_production: string }) =>
+    api.post('/productions', data),
+  remove: (id: number) => api.delete(`/productions/${id}`),
+};
+
+export const suiviApi = {
+  boutiques: () => api.get('/suivi/boutiques'),
+  detail: (id: number, date?: string) =>
+    api.get(`/suivi/boutiques/${id}`, { params: { date } }),
+};
+
+export const employeeApi = {
+  list: () => api.get('/employees'),
+  create: (data: { email: string; password: string; nom: string }) =>
+    api.post('/employees', data),
+  remove: (id: number) => api.delete(`/employees/${id}`),
+};
+
+
+export const produitApi = {
+  list: () => api.get('/produits'),
+  create: (data: any) => api.post('/produits', data),
+  update: (id: number, data: any) => api.put(`/produits/${id}`, data),
+  remove: (id: number) => api.delete(`/produits/${id}`),
+};
+
+export const chargeApi = {
+  list: () => api.get('/charges'),
+  create: (data: any) => api.post('/charges', data),
+  update: (id: number, data: any) => api.put(`/charges/${id}`, data),
+  remove: (id: number) => api.delete(`/charges/${id}`),
+};
+
+export const planApi = {
+  list: (date: string) => api.get('/plan', { params: { date } }),
+  save: (data: { date_production: string; items: any[] }) => api.post('/plan', data),
+};
+export const invenduApi = {
+  list: (date?: string) => api.get('/invendus', { params: { date } }),
+  save: (data: { produit_id: number; quantite: number; date_invendu: string }) =>
+    api.post('/invendus', data),
+};
+
+export const bilanApi = {
+  list: (date?: string) => api.get('/bilans', { params: { date } }),
+  save: (data: {
+    produit_id: number;
+    date_bilan: string;
+    quantite_produite: number;
+    quantite_vendue: number;
+    quantite_invendue: number;
+    ca_jour?: number;
+  }) => api.post('/bilans', data),
+  saveBulk: (date_bilan: string, items: any[]) =>
+    api.post('/bilans/bulk', { date_bilan, items }),
 };
 
 export default api;

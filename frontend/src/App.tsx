@@ -14,6 +14,12 @@ import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 
+import Production from './pages/Production';
+import Employes from './pages/Employes';
+import Suivi from './pages/Suivi';
+import Carte from './pages/Carte';
+
+import Bilan from './pages/Bilan';
 
 export const AuthContext = React.createContext<{
   user: User | null;
@@ -75,13 +81,13 @@ export default function App() {
           } />
 
           <Route path="/stock" element={
-            <RequireAuth>
+            <RequireAuth role="super_admin">
               <Layout><Stock /></Layout>
             </RequireAuth>
           } />
 
           <Route path="/recettes" element={
-            <RequireAuth>
+            <RequireAuth role="super_admin">
               <Layout><Recettes /></Layout>
             </RequireAuth>
           } />
@@ -104,7 +110,22 @@ export default function App() {
   </RequireAuth>
 } />
 
+{/* User */}
+<Route path="/production" element={<RequireAuth><Layout><Production /></Layout></RequireAuth>} />
+<Route path="/employes" element={<RequireAuth><Layout><Employes /></Layout></RequireAuth>} />
+
+{/* Admin */}
+<Route path="/suivi" element={<RequireAuth role="super_admin"><Layout><Suivi /></Layout></RequireAuth>} />
+<Route path="/carte" element={<RequireAuth role="super_admin"><Layout><Carte /></Layout></RequireAuth>} />
+
           <Route path="*" element={<Navigate to="/" />} />
+
+<Route path="/bilan" element={
+  <RequireAuth>
+    <Layout><Bilan /></Layout>
+  </RequireAuth>
+} />
+
         </Routes>
       </BrowserRouter>
     </AuthContext.Provider>

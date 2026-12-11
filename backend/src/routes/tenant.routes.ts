@@ -31,10 +31,16 @@ router.post('/', async (req, res) => {
 
 // Mettre à jour
 router.put('/:id', async (req, res) => {
-  const { nom, adresse, actif } = req.body;
+  const { nom, adresse, actif, suivi, latitude, longitude } = req.body;
   const [r]: any = await pool.query(
-    'UPDATE tenants SET nom=?, adresse=?, actif=? WHERE id=?',
-    [nom, adresse, actif ?? true, req.params.id]
+    `UPDATE tenants
+     SET nom=?, adresse=?, actif=?, suivi=?, latitude=?, longitude=?
+     WHERE id=?`,
+    [
+      nom, adresse, actif ?? true, suivi ?? false,
+      latitude ?? null, longitude ?? null,
+      req.params.id,
+    ]
   );
   if (r.affectedRows === 0) return res.status(404).json({ message: 'Non trouvée' });
   res.json({ message: 'Mise à jour OK' });

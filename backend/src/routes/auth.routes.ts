@@ -66,7 +66,10 @@ router.post('/users', authenticate, authorize('super_admin'), async (req, res) =
 // ✅ Inscription : crée une boutique + un admin en une transaction
 router.post('/register', async (req, res) => {
   try {
-    const { email, password, nom, boulangerie_nom, boulangerie_adresse } = req.body;
+    const {
+      email, password, nom, boulangerie_nom, boulangerie_adresse,
+      suivi, latitude, longitude,
+    } = req.body;
 
     if (!email || !password || !nom || !boulangerie_nom) {
       return res.status(400).json({ message: 'Tous les champs obligatoires sont requis' });
@@ -79,8 +82,7 @@ router.post('/register', async (req, res) => {
     }
 
     const [existing]: any = await pool.query(
-      'SELECT id FROM users WHERE email = ?',
-      [email]
+      'SELECT id FROM users WHERE email = ?', [email]
     );
     if (existing.length > 0) {
       return res.status(409).json({ message: 'Cet email est déjà utilisé' });
@@ -90,23 +92,28 @@ router.post('/register', async (req, res) => {
     try {
       await conn.beginTransaction();
 
-      // 1. Créer la boutique (tenant)
       const [tenantResult]: any = await conn.query(
-        'INSERT INTO tenants (nom, adresse) VALUES (?, ?)',
-        [boulangerie_nom.trim(), boulangerie_adresse?.trim() || null]
+        `INSERT INTO tenants (nom, adresse, suivi, latitude, longitude)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          boulangerie_nom.trim(),
+          boulangerie_adresse?.trim() || null,
+          suivi === true,
+          latitude ?? null,
+          longitude ?? null,
+        ]
       );
       const tenantId = tenantResult.insertId;
 
-      // 2. Créer l'admin rattaché à cette boutique
       const hash = await bcrypt.hash(password, 10);
       const [userResult]: any = await conn.query(
-        'INSERT INTO users (tenant_id, email, password_hash, nom, role) VALUES (?, ?, ?, ?, ?)',
+        `INSERT INTO users (tenant_id, email, password_hash, nom, role)
+         VALUES (?, ?, ?, ?, ?)`,
         [tenantId, email.trim().toLowerCase(), hash, nom.trim(), 'admin']
       );
 
       await conn.commit();
 
-      // 3. Auto-login : renvoyer un JWT
       const token = jwt.sign(
         { userId: userResult.insertId, tenantId, role: 'admin', email },
         JWT_SECRET,
@@ -122,7 +129,7 @@ router.post('/register', async (req, res) => {
           role: 'admin',
           tenantId,
         },
-        tenant: { id: tenantId, nom: boulangerie_nom.trim() },
+        tenant: { id: tenantId, nom: boulangerie_nom.trim(), suivi: suivi === true },
       });
     } catch (err) {
       await conn.rollback();
