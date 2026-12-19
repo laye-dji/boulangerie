@@ -34,16 +34,27 @@ export const authApi = {
 };
 
 export const stockApi = {
+  // Liste des matières premières avec statut
   list: () => api.get('/stocks'),
+  // Uniquement les matières en alerte ou rupture
+  alertes: () => api.get('/stocks/alertes'),
+  // Historique des déductions
+  mouvements: (limit?: number) => api.get('/stocks/mouvements', { params: { limit } }),
+  // CRUD
   create: (data: any) => api.post('/stocks', data),
   update: (id: number, data: any) => api.put(`/stocks/${id}`, data),
   remove: (id: number) => api.delete(`/stocks/${id}`),
+  // Ajuster manuellement
+  ajuster: (id: number, delta: number, note?: string) =>
+    api.patch(`/stocks/${id}/ajuster`, { delta, note }),
 };
 
 export const recetteApi = {
   list: () => api.get('/recettes'),
   detail: (id: number) => api.get(`/recettes/${id}`),
+  consommation: (id: number) => api.get(`/recettes/${id}/consommation`),
   create: (data: any) => api.post('/recettes', data),
+  remove: (id: number) => api.delete(`/recettes/${id}`),  // ✅ nouveau
 };
 
 export const venteApi = {
@@ -72,12 +83,12 @@ export const userApi = {
   remove: (id: number) => api.delete(`/users/${id}`),
 };
 
-export const productionApi = {
-  list: (date?: string) => api.get('/productions', { params: { date } }),
-  create: (data: { recette_id: number; quantite: number; date_production: string }) =>
-    api.post('/productions', data),
-  remove: (id: number) => api.delete(`/productions/${id}`),
-};
+// export const productionApi = {
+//   list: (date?: string) => api.get('/productions', { params: { date } }),
+//   create: (data: { recette_id: number; quantite: number; date_production: string }) =>
+//     api.post('/productions', data),
+//   remove: (id: number) => api.delete(`/productions/${id}`),
+// };
 
 export const suiviApi = {
   boutiques: () => api.get('/suivi/boutiques'),
@@ -117,18 +128,71 @@ export const invenduApi = {
     api.post('/invendus', data),
 };
 
+// export const bilanApi = {
+//   list: (date?: string) => api.get('/bilans', { params: { date } }),
+//   save: (data: {
+//     produit_id: number;
+//     date_bilan: string;
+//     quantite_produite: number;
+//     quantite_vendue: number;
+//     quantite_invendue: number;
+//     ca_jour?: number;
+//   }) => api.post('/bilans', data),
+//   saveBulk: (date_bilan: string, items: any[]) =>
+//     api.post('/bilans/bulk', { date_bilan, items }),
+
+// };
+
 export const bilanApi = {
   list: (date?: string) => api.get('/bilans', { params: { date } }),
-  save: (data: {
-    produit_id: number;
-    date_bilan: string;
-    quantite_produite: number;
-    quantite_vendue: number;
-    quantite_invendue: number;
-    ca_jour?: number;
-  }) => api.post('/bilans', data),
+  save: (data: any) => api.post('/bilans', data),
   saveBulk: (date_bilan: string, items: any[]) =>
     api.post('/bilans/bulk', { date_bilan, items }),
+  // ✅ Nouveaux
+  previewStock: (items: any[]) =>
+    api.post('/bilans/preview-stock', { items }),
+  rendements: (days: number = 30) =>
+    api.get('/bilans/rendements', { params: { days } }),
+
+  envoyerEmail: (mode: 'jour' | 'semaine' | 'mois', date?: string, email?: string) =>
+    api.post('/bilans/envoyer-email', { mode, date, email }),
+};
+
+export const demandeSuiviApi = {
+  // User
+  create: (action: 'activer' | 'desactiver', motif?: string) =>
+    api.post('/demandes-suivi', { action, motif }),
+  mesDemandes: () => api.get('/demandes-suivi/mes-demandes'),
+  statut: () => api.get('/demandes-suivi/statut'),
+  // Admin
+  toutes: () => api.get('/demandes-suivi/admin/toutes'),
+  traiter: (id: number, decision: 'approuvee' | 'refusee') =>
+    api.post(`/demandes-suivi/admin/${id}/traiter`, { decision }),
+  toggleTenant: (id: number, suivi: boolean) =>
+    api.post(`/demandes-suivi/admin/tenant/${id}`, { suivi }),
+};
+
+export const positionApi = {
+  get: () => api.get('/ma-position/me'),
+  update: (data: { latitude: number | null; longitude: number | null; adresse?: string }) =>
+    api.put('/ma-position/me', data),
+};
+
+export const logoApi = {
+  upload: (file: File) => {
+    const fd = new FormData();
+    fd.append('logo', file);
+    return api.post('/logo', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  remove: () => api.delete('/logo'),
+};
+
+export const productionApi = {
+  list: (date?: string) => api.get('/productions', { params: { date } }),
+  valider: (data: { items: Array<{ produit_id: number; quantite: number }>; date_production: string }) =>
+    api.post('/productions/valider', data),
 };
 
 export default api;

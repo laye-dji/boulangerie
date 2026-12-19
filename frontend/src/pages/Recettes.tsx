@@ -1,408 +1,388 @@
 import React, { useEffect, useState } from 'react';
 import { recetteApi, stockApi } from '../api';
 import { formatFCFA } from '../utils/currency';
-
-interface Ingredient {
-  stock_id: number;
-  quantite: number;
-}
-
-interface StockItem {
-  id: number;
-  nom_produit: string;
-  unite: string;
-  prix_unitaire: number;
-  quantite: number;
-}
+import PageHeader from '../components/ui/PageHeader';
+import EmptyState from '../components/ui/EmptyState';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import ResultDialog from '../components/ui/ResultDialog';
+import { useToast } from '../components/ui/Toast';
 
 export default function Recettes() {
+  const toast = useToast();
   const [recettes, setRecettes] = useState<any[]>([]);
-  const [stocks, setStocks] = useState<StockItem[]>([]);
-  const [showForm, setShowForm] = useState(false);
+  const [stocks, setStocks] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
 
- const [form, setForm] = useState({
-  nom: '',
-  description: '',
-  prix_vente: 0,
-  quantite_produite: 0,
-  ingredients: [{ stock_id: 0, quantite: 1 }] as Ingredient[],
-});
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({
+    nom: '',
+    description: '',
+    ingredients: [{ stock_id: 0, quantite: 1000 }],
+  });
+  const [submitting, setSubmitting] = useState(false);
+
+  const [detailRecette, setDetailRecette] = useState<any>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const [confirmDelete, setConfirmDelete] = useState<any>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [resultDialog, setResultDialog] = useState<any>(null);
 
   const load = async () => {
+    setLoading(true);
+    setError('');
     try {
-      const [r1, r2] = await Promise.all([recetteApi.list(), stockApi.list()]);
-      setRecettes(r1.data);
-      setStocks(r2.data);
+      const [r, s] = await Promise.all([recetteApi.list(), stockApi.list()]);
+      setRecettes(r.data);
+      setStocks(s.data);
     } catch {
       setError('Impossible de charger les données');
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => { load(); }, []);
 
-  // Calcul du coût en temps réel
-  const coutEstime = form.ingredients.reduce((sum, ing) => {
-    const stock = stocks.find(s => s.id === ing.stock_id);
-    return sum + (stock ? Number(stock.prix_unitaire) * Number(ing.quantite) : 0);
-  }, 0);
+  const filtered = recettes.filter(r =>
+    !search.trim() || r.nom.toLowerCase().includes(search.toLowerCase())
+  );
 
-  const marge = form.prix_vente - coutEstime;
-  const margePct = form.prix_vente > 0 ? (marge / form.prix_vente) * 100 : 0;
+  const openCreate = () => {
+    setForm({ nom: '', description: '', ingredients: [{ stock_id: 0, quantite: 1000 }] });
+    setShowForm(true);
+  };
 
   const addIngredient = () =>
-    setForm({ ...form, ingredients: [...form.ingredients, { stock_id: 0, quantite: 1 }] });
+    setForm({ ...form, ingredients: [...form.ingredients, { stock_id: 0, quantite: 0 }] });
 
   const removeIngredient = (idx: number) => {
     if (form.ingredients.length <= 1) return;
     setForm({ ...form, ingredients: form.ingredients.filter((_, i) => i !== idx) });
   };
 
-  const updateIngredient = (idx: number, patch: Partial<Ingredient>) => {
+  const updateIngredient = (idx: number, patch: any) => {
     const next = [...form.ingredients];
     next[idx] = { ...next[idx], ...patch };
     setForm({ ...form, ingredients: next });
   };
 
-  const submit = async (e: React.FormEvent) => {
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-
-    const validIngredients = form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0);
-    if (validIngredients.length === 0) {
-      setError('Ajoute au moins un ingrédient valide');
-      return;
-    }
-
+    setSubmitting(true);
     try {
+      const valid = form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0);
+      if (valid.length === 0) {
+        toast.show('error', 'Ajoutez au moins un ingrédient');
+        return;
+      }
       await recetteApi.create({
         nom: form.nom,
         description: form.description,
-        prix_vente: form.prix_vente,
-        ingredients: validIngredients,
-        quantite_produite: form.quantite_produite,
-      });
-      setForm({
-        nom: '',
-        description: '',
         prix_vente: 0,
         quantite_produite: 0,
-        ingredients: [{ stock_id: 0, quantite: 1 }],
+        ingredients: valid,
       });
+      toast.show('success', 'Recette créée');
       setShowForm(false);
       load();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Erreur lors de la création');
+      toast.show('error', err.response?.data?.message || 'Erreur');
+    } finally {
+      setSubmitting(false);
     }
   };
 
+  const openDetail = async (r: any) => {
+    setDetailRecette(r);
+    setDetailLoading(true);
+    try {
+      const { data } = await recetteApi.consommation(r.id);
+      setDetailRecette({ ...r, ...data });
+    } catch {
+      toast.show('error', 'Erreur lors du chargement');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const doDelete = async () => {
+    if (!confirmDelete) return;
+    setDeleting(true);
+    try {
+      const { data } = await recetteApi.remove(confirmDelete.id);
+      setConfirmDelete(null);
+      setResultDialog({
+        variant: 'success',
+        title: 'Recette supprimée',
+        icon: '🗑️',
+        message: data.avertissement || `"${confirmDelete.nom}" a été définitivement supprimée.`,
+        details: data.productions_historiques > 0 ? [
+          { label: 'Productions historiques', value: `${data.productions_historiques}` },
+        ] : undefined,
+        actions: [{ label: 'OK', variant: 'primary', onClick: () => setResultDialog(null) }],
+      });
+      load();
+    } catch (err: any) {
+      setConfirmDelete(null);
+      const msg = err.response?.data?.message || 'Erreur lors de la suppression';
+      const produits = err.response?.data?.produits_lies;
+      setResultDialog({
+        variant: 'danger',
+        title: 'Impossible de supprimer',
+        icon: '⛔',
+        message: msg,
+        table: produits ? {
+          headers: ['Produit lié', 'Action'],
+          rows: produits.map((p: any) => [
+            { text: p.nom, bold: true },
+            { text: 'Modifier la recette de ce produit', color: 'var(--text-muted)' },
+          ]),
+        } : undefined,
+        actions: [{ label: 'OK', variant: 'primary', onClick: () => setResultDialog(null) }],
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (loading) return <div className="page-container">Chargement...</div>;
+
   return (
-    <div style={{ padding: 24, fontFamily: 'sans-serif', maxWidth: 1200, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2>📖 Recettes</h2>
-        <button onClick={() => setShowForm(!showForm)} style={styles.primaryBtn }>
-          {showForm ? '✕ Annuler' : '➕ Nouvelle recette'}
-        </button>
-      </div>
+    <>
+      <div className="page-container">
+        <PageHeader
+          title="📖 Recettes"
+          subtitle="Chaque recette définit les quantités de matières premières pour 1 kg de farine"
+          actions={
+            <button onClick={openCreate} className="btn-primary" style={{ width: 'auto', marginTop: 0 }}>
+              ➕ Nouvelle recette
+            </button>
+          }
+        />
 
-      {error && <div style={styles.errorBox}>{error}</div>}
+        {error && <div className="error-box">{error}</div>}
 
-      {showForm && (
-        <form onSubmit={submit} style={styles.formCard}>
-          <h3 style={{ marginTop: 0 }}>Nouvelle recette</h3>
-
-          <div style={styles.row}>
-            <div style={{ flex: 1 }}>
-              <label style={styles.label}>Nom</label>
-              <input
-                required
-                value={form.nom}
-                onChange={e => setForm({ ...form, nom: e.target.value })}
-                placeholder="Ex: Baguette tradition"
-                style={styles.input}
-              />
-            </div>
-            <div style={{ flex: 1 }}>
-              <label style={styles.label}>Prix de vente (FCFA)</label>
-              <input
-                required
-                type="number"
-                step="1"
-                min="0"
-                value={form.prix_vente}
-                onChange={e => setForm({ ...form, prix_vente: +e.target.value })}
-                style={styles.input}
-              />
-            </div>
-          </div>
-
-          <label style={styles.label}>Description</label>
-          <textarea
-            value={form.description}
-            onChange={e => setForm({ ...form, description: e.target.value })}
-            placeholder="Description optionnelle"
-            style={{ ...styles.input, minHeight: 60 }}
+        {recettes.length > 0 && (
+          <input
+            type="text"
+            placeholder="🔍 Rechercher une recette..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="form-input"
+            style={{ marginBottom: 20, maxWidth: 400 }}
           />
-
-          <h3 style={{ marginTop: 24 }}>Ingrédients</h3>
-
-          {form.ingredients.map((ing, idx) => {
-            const stock = stocks.find(s => s.id === ing.stock_id);
-            const coutLigne = stock ? Number(stock.prix_unitaire) * Number(ing.quantite) : 0;
-            return (
-              <div key={idx} style={styles.ingredientRow}>
-                <select
-                  value={ing.stock_id}
-                  onChange={e => updateIngredient(idx, { stock_id: +e.target.value })}
-                  style={{ ...styles.input, flex: 2 }}
-                >
-                  <option value={0}>-- Ingrédient --</option>
-                  {stocks.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.nom_produit} ({s.prix_unitaire} FCFA/{s.unite})
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={ing.quantite}
-                  onChange={e => updateIngredient(idx, { quantite: +e.target.value })}
-                  placeholder="Quantité"
-                  style={{ ...styles.input, flex: 1 }}
-                />
-
-                <span style={styles.coutLigne}>
-                  {coutLigne.toFixed(2)} FCFA
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => removeIngredient(idx)}
-                  disabled={form.ingredients.length <= 1}
-                  style={styles.removeBtn}
-                >
-                  🗑️
-                </button>
-              </div>
-            );
-          })}
-
-          <button type="button" onClick={addIngredient} style={styles.secondaryBtn}>
-            ➕ Ajouter un ingrédient
-          </button>
-<div style={{ flex: 1 }}>
-  <label style={styles.label}>Quantité par production</label>
-  <input
-    required type="number" min="0" step="1"
-    value={form.quantite_produite}
-    onChange={e => setForm({ ...form, quantite_produite: +e.target.value })}
-    placeholder="Ex: 50"
-    style={styles.input}
-  />
-</div>
-          <div style={styles.summary}>
-            <div>
-              <span style={styles.summaryLabel}>Coût de production :</span>
-              <span style={styles.summaryValue}>{coutEstime.toFixed(2)} FCFA</span>
-            </div>
-            <div>
-              <span style={styles.summaryLabel}>Marge :</span>
-              <span style={{ ...styles.summaryValue, color: marge >= 0 ? '#27ae60' : '#c0392b' }}>
-                {marge.toFixed(2)} FCFA ({margePct.toFixed(0)}%)
-              </span>
-            </div>
-          </div>
-
-          <button type="submit" style={{ ...styles.primaryBtn, marginTop: 16 }}>
-            ✅ Créer la recette
-          </button>
-        </form>
-      )}
-
-      <div style={styles.grid }>
-        {recettes.length === 0 && !showForm && (
-          <div style={{ ...styles.emptyBox, marginRight: 50 }}>
-            Aucune recette pour l'instant. Clique sur "Nouvelle recette" pour commencer.
-          </div>
         )}
 
-        {recettes.map(r => {
-          const margeR = Number(r.prix_vente) - Number(r.cout_production);
-          const margeRPct = Number(r.prix_vente) > 0
-            ? (margeR / Number(r.prix_vente)) * 100
-            : 0;
-          return (
-            <div key={r.id} style={styles.card}>
-              <h3 style={{ margin: '0 0 8px 0' }}>{r.nom}</h3>
-              {r.description && (
-                <p style={styles.desc}>{r.description}</p>
-              )}
-        <div style={styles.stats}>
-  <div>
-    <div style={styles.statLabel}>Production</div>
-    <div style={styles.statValue}>{r.quantite_produite} u.</div>
-  </div>
-  <div>
-    <div style={styles.statLabel}>Coût</div>
-    <div style={styles.statValue}>{formatFCFA(r.cout_production)}</div>
-  </div>
-  <div>
-    <div style={styles.statLabel}>Prix vente</div>
-    <div style={styles.statValue}>{formatFCFA(r.prix_vente)}</div>
-  </div>
-  <div>
-    <div style={styles.statLabel}>Marge</div>
-    <div style={{ ...styles.statValue, color: margeR >= 0 ? '#27ae60' : '#c0392b' }}>
-      {margeRPct.toFixed(0)}%
-    </div>
-  </div>
-</div>
-            </div>
-          );
-        })}
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon="📖"
+            title={search ? 'Aucun résultat' : 'Aucune recette'}
+            description={
+              search
+                ? 'Aucune recette ne correspond à cette recherche'
+                : 'Créez votre première recette (pâte à pain, croissant, etc.)'
+            }
+            action={
+              !search
+                ? <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>Créer une recette</button>
+                : undefined
+            }
+          />
+        ) : (
+          <div className="grid-cards">
+            {filtered.map((r: any) => {
+              const totalG = (r.ingredients || []).reduce(
+                (s: number, i: any) => s + Number(i.quantite), 0
+              );
+              const nbIng = (r.ingredients || []).length;
+
+              return (
+                <div key={r.id} className="card" style={{ display: 'flex', flexDirection: 'column' }}>
+                  <h3 style={{ margin: 0, fontSize: 17 }}>{r.nom}</h3>
+                  {r.description && (
+                    <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '6px 0 0' }}>
+                      {r.description}
+                    </p>
+                  )}
+
+                  <div style={{
+                    marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)',
+                    display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12,
+                  }}>
+                    <div>
+                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Ingrédients
+                      </div>
+                      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{nbIng}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Total pâte
+                      </div>
+                      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+                        {(totalG / 1000).toFixed(2)} kg
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+                    <button
+                      onClick={() => openDetail(r)}
+                      className="btn-secondary"
+                      style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                    >
+                      👁️ Détail
+                    </button>
+                    <button
+                      onClick={() => setConfirmDelete(r)}
+                      className="btn-logout"
+                      style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                    >
+                      🗑️ Supprimer
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
-    </div>
+
+      {/* MODALE CRÉATION */}
+      {showForm && (
+        <div className="modal-overlay" onClick={() => setShowForm(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: 620 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">Nouvelle recette</h2>
+              <button className="modal-close" onClick={() => setShowForm(false)}>×</button>
+            </div>
+            <form onSubmit={submitForm}>
+              <label className="form-label">Nom de la recette</label>
+              <input required value={form.nom}
+                onChange={e => setForm({ ...form, nom: e.target.value })}
+                placeholder="Ex: Pâte à pain" className="form-input" autoFocus />
+
+              <label className="form-label">Description (optionnel)</label>
+              <input value={form.description}
+                onChange={e => setForm({ ...form, description: e.target.value })}
+                className="form-input" />
+
+              <label className="form-label">Ingrédients (grammes pour 1 kg de farine)</label>
+              {form.ingredients.map((ing, idx) => (
+                <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center' }}>
+                  <select value={ing.stock_id}
+                    onChange={e => updateIngredient(idx, { stock_id: +e.target.value })}
+                    className="form-input" style={{ flex: 2 }}>
+                    <option value={0}>-- Choisir une matière --</option>
+                    {stocks.map((s: any) => (
+                      <option key={s.id} value={s.id}>{s.nom_produit} ({s.unite})</option>
+                    ))}
+                  </select>
+                  <input type="number" min="0" step="0.01"
+                    value={ing.quantite || ''}
+                    onChange={e => updateIngredient(idx, { quantite: +e.target.value })}
+                    placeholder="Grammes" className="form-input" style={{ flex: 1 }} />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>g</span>
+                  <button type="button" onClick={() => removeIngredient(idx)}
+                    disabled={form.ingredients.length <= 1}
+                    className="btn-logout" style={{ padding: '8px 10px' }}>🗑️</button>
+                </div>
+              ))}
+              <button type="button" onClick={addIngredient}
+                className="btn-secondary" style={{ marginTop: 4 }}>
+                ➕ Ajouter un ingrédient
+              </button>
+              <div className="modal-footer">
+                <button type="button" onClick={() => setShowForm(false)} className="btn-secondary">Annuler</button>
+                <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
+                  {submitting ? '...' : '✅ Créer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE DÉTAIL */}
+      {detailRecette && (
+        <div className="modal-overlay" onClick={() => setDetailRecette(null)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: 640 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">📖 {detailRecette.nom}</h2>
+              <button className="modal-close" onClick={() => setDetailRecette(null)}>×</button>
+            </div>
+            {detailLoading ? (
+              <p style={{ color: 'var(--text-muted)' }}>Chargement...</p>
+            ) : detailRecette.ingredients && detailRecette.ingredients.length > 0 ? (
+              <>
+                <div style={{
+                  padding: 14, background: 'var(--surface-2)',
+                  borderRadius: 'var(--r-md)', marginBottom: 16, fontSize: 13,
+                }}>
+                  <strong>💡</strong> Pour 1 kg de farine, cette recette consomme{' '}
+                  <strong>{(Number(detailRecette.total_g) / 1000).toFixed(2)} kg</strong> de matières.
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Matière</th><th>Quantité</th><th>Équivalent</th>
+                        <th>Ratio</th><th>Stock</th><th>Coût</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detailRecette.ingredients.map((i: any) => (
+                        <tr key={i.stock_id}>
+                          <td data-label="Matière"><strong>{i.nom_produit}</strong></td>
+                          <td data-label="Quantité">{Number(i.grammes).toFixed(0)} g</td>
+                          <td data-label="Équivalent">{Number(i.quantite_unite).toFixed(2)} {i.unite}</td>
+                          <td data-label="Ratio">{i.ratio.toFixed(1)}%</td>
+                          <td data-label="Stock">{Number(i.stock_actuel).toFixed(2)} {i.unite}</td>
+                          <td data-label="Coût">{formatFCFA(i.cout_matiere)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p style={{ color: 'var(--text-muted)' }}>Aucun ingrédient</p>
+            )}
+            <div className="modal-footer">
+              <button onClick={() => setDetailRecette(null)} className="btn-primary" style={{ marginTop: 0 }}>
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="Supprimer cette recette ?"
+        message={`"${confirmDelete?.nom}" sera définitivement supprimée. Les matières premières restent dans le stock.`}
+        confirmLabel="🗑️ Supprimer"
+        variant="danger"
+        icon="🗑️"
+        onConfirm={doDelete}
+        onCancel={() => setConfirmDelete(null)}
+        loading={deleting}
+      />
+
+      <ResultDialog
+        open={!!resultDialog}
+        title={resultDialog?.title || ''}
+        icon={resultDialog?.icon}
+        variant={resultDialog?.variant || 'success'}
+        message={resultDialog?.message}
+        details={resultDialog?.details}
+        table={resultDialog?.table}
+        actions={resultDialog?.actions}
+        onClose={() => setResultDialog(null)}
+      />
+    </>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  primaryBtn: {
-    padding: '10px 18px',
-    background: '#2c1810',
-    color: '#fff',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  secondaryBtn: {
-    padding: '8px 14px',
-    background: '#e8dfd5',
-    color: '#2c1810',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
-    fontSize: 13,
-    marginTop: 8,
-  },
-  removeBtn: {
-    padding: '8px 12px',
-    background: '#fdeaea',
-    color: '#c0392b',
-    border: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
-  },
-  formCard: {
-    background: '#fff',
-    padding: 24,
-    borderRadius: 10,
-    boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-    marginBottom: 24,
-  },
-  row: {
-    display: 'flex',
-    gap: 12,
-    marginBottom: 12,
-  },
-  input: {
-    width: '100%',
-    padding: '8px 12px',
-    border: '1px solid #ddd',
-    borderRadius: 6,
-    fontSize: 14,
-    fontFamily: 'inherit',
-    boxSizing: 'border-box',
-    marginTop: 4,
-  },
-  label: {
-    display: 'block',
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#555',
-    marginTop: 8,
-  },
-  ingredientRow: {
-    display: 'flex',
-    gap: 8,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  coutLigne: {
-    minWidth: 70,
-    textAlign: 'right',
-    fontSize: 13,
-    color: '#666',
-  },
-  summary: {
-    background: '#f4ede5',
-    padding: 16,
-    borderRadius: 8,
-    marginTop: 16,
-    display: 'flex',
-    gap: 32,
-    fontSize: 14,
-  },
-  summaryLabel: {
-    color: '#666',
-    marginRight: 8,
-  },
-  summaryValue: {
-    fontWeight: 'bold',
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-    gap: 16,
-  },
-  card: {
-    background: '#fff',
-    padding: 20,
-    borderRadius: 10,
-    boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-    border: '1px solid #ede4d8',
-  },
-  desc: {
-    fontSize: 13,
-    color: '#777',
-    margin: '0 0 12px 0',
-  },
-  stats: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    borderTop: '1px solid #eee',
-    paddingTop: 12,
-  },
-  statLabel: {
-    fontSize: 11,
-    color: '#999',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  statValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginTop: 2,
-  },
-  errorBox: {
-    padding: 12,
-    background: '#fdeaea',
-    color: '#c0392b',
-    borderRadius: 6,
-    marginBottom: 16,
-    fontSize: 14,
-  },
-  emptyBox: {
-    gridColumn: '1 / -1',
-    padding: 40,
-    textAlign: 'center',
-    color: '#999',
-    background: '#fff',
-    borderRadius: 10,
-    border: '2px dashed #ddd',
-  },
-};

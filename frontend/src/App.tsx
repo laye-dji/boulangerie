@@ -21,6 +21,15 @@ import Carte from './pages/Carte';
 
 import Bilan from './pages/Bilan';
 
+import Parametres from './pages/Parametres';
+import DemandesSuivi from './pages/DemandesSuivi';
+
+import Rendements from './pages/Rendements';
+
+import PwaInstallButton from './components/PwaInstallButton';
+
+import 'leaflet/dist/leaflet.css';
+
 export const AuthContext = React.createContext<{
   user: User | null;
   setUser: (u: User | null) => void;
@@ -33,6 +42,7 @@ function RequireAuth({ children, role }: { children: JSX.Element; role?: string 
   return children;
 }
 
+// Dans le composant Layout :
 function Layout({ children }: { children: JSX.Element }) {
   return (
     <>
@@ -40,6 +50,7 @@ function Layout({ children }: { children: JSX.Element }) {
       <main style={{ minHeight: 'calc(100vh - 60px)', background: '#faf7f4' }}>
         {children}
       </main>
+      <PwaInstallButton />  {/* ✅ Bouton d'installation cross-browser */}
     </>
   );
 }
@@ -123,6 +134,26 @@ export default function App() {
 <Route path="/bilan" element={
   <RequireAuth>
     <Layout><Bilan /></Layout>
+  </RequireAuth>
+} />
+
+// User
+<Route path="/parametres" element={
+  <RequireAuth>
+    <Layout><Parametres /></Layout>
+  </RequireAuth>
+} />
+
+// Admin
+<Route path="/demandes-suivi" element={
+  <RequireAuth role="super_admin">
+    <Layout><DemandesSuivi /></Layout>
+  </RequireAuth>
+} />
+
+<Route path="/rendements" element={
+  <RequireAuth>
+    <Layout><Rendements /></Layout>
   </RequireAuth>
 } />
 

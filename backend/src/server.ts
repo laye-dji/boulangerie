@@ -18,7 +18,14 @@ import chargeRoutes from './routes/charge.routes';
 import planRoutes from './routes/plan.routes';
 dotenv.config();
 
+import demandeSuiviRoutes from './routes/demande-suivi.routes';
+
+import positionRoutes from './routes/position.routes';
+
 import bilanRoutes from './routes/bilan.routes';
+
+import logoRoutes from './routes/logo.routes';
+import path from 'path';
 
 import invenduRoutes from './routes/invendu.routes';
 const app = express();
@@ -48,7 +55,18 @@ app.use('/api/invendus', invenduRoutes);
 // ...
 app.use('/api/bilans', bilanRoutes);
 
+app.use('/api/demandes-suivi', demandeSuiviRoutes);
+
+app.use('/api/ma-position', positionRoutes);  // ✅ nouvelle URL
+
+// Servir les fichiers statiques
+app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+
+// Monter la route
+app.use('/api/logo', logoRoutes);
+
 app.get('/', (_req, res) => res.json({ status: 'API OK' }));
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => console.log(`🚀 API sur http://localhost:${PORT}`));
+

@@ -82,7 +82,7 @@ export default function Register() {
     <div className="auth-container">
       <div className="auth-brand">
         <div className="auth-brand-content">
-          <div style={{ fontSize: 80, marginBottom: 16, lineHeight: 1 }}>🥐</div>
+          <div style={{ fontSize: 80, marginBottom: 16, lineHeight: 1 }}></div>
           <h1 style={{ fontSize: 52, fontFamily: "'Playfair Display', serif", margin: 0, lineHeight: 1.05 }}>
             Rejoignez<br /><span style={{ color: '#FFE4A0' }}>BoulangerieApp</span>
           </h1>
@@ -91,9 +91,9 @@ export default function Register() {
           </p>
           <div style={{ marginTop: 48, display: 'flex', flexDirection: 'column', gap: 18 }}>
             {[
-              { icon: '🚀', text: 'Démarrage instantané, sans carte bancaire' },
-              { icon: '🔒', text: 'Vous contrôlez ce que voit l\'administrateur' },
-              { icon: '👥', text: 'Invitez votre équipe en un clic' },
+              { icon: '', text: 'Démarrage instantané, sans carte bancaire' },
+              { icon: '', text: 'Vous contrôlez ce que voit l\'administrateur' },
+              { icon: '', text: 'Invitez votre équipe en un clic' },
             ].map((f, i) => (
               <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                 <div style={{
@@ -210,7 +210,7 @@ export default function Register() {
             </div>
 
             <button type="submit" disabled={loading} className="btn-primary">
-              {loading ? 'Création...' : 'Créer mon compte 🚀'}
+              {loading ? 'Création...' : 'Créer mon compte '}
             </button>
           </form>
 

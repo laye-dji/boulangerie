@@ -111,6 +111,7 @@ export default function Navbar() {
         { to: '/carte', label: 'Carte',  },
         { to: '/boutiques', label: 'Boutiques', },
         { to: '/utilisateurs', label: 'Utilisateurs',  },
+        { to: '/demandes-suivi', label: 'Demandes', icon: '📬' },
       ]
     : [
         { to: '/boutique', label: 'Ma boutique', },
@@ -118,6 +119,8 @@ export default function Navbar() {
         { to: '/ventes', label: 'Ventes',  },
         { to: '/bilan', label: 'Bilan', }, 
         { to: '/employes', label: 'Équipe', },
+        { to: '/parametres', label: 'Paramètres', icon: '⚙️' },
+        { to: '/rendements', label: 'Rendements', icon: '📈' },
       ]),
 ];
 

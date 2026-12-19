@@ -5,7 +5,9 @@ import {
 } from '../api';
 import { formatFCFA } from '../utils/currency';
 import { calculerProduction } from '../utils/production-calc';
-
+import UniteSelect from '../components/ui/UniteSelect';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import ResultDialog from '../components/ui/ResultDialog';
 
 type Tab = 'plan' | 'mp' | 'recettes' | 'produits' | 'charges';
 
@@ -29,7 +31,12 @@ export default function Production() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Charge toutes les données + recettes détail (ingrédients)
+  // ─── États pour l'enregistrement (avec déduction) ───
+  const [confirmEnregistrer, setConfirmEnregistrer] = useState(false);
+  const [resultEnregistrer, setResultEnregistrer] = useState<any>(null);
+  const [enregistrant, setEnregistrant] = useState(false);
+
+  // ─── Chargement ───
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -40,7 +47,6 @@ export default function Production() {
         chargeApi.list(),
         planApi.list(date),
       ]);
-      // Pour chaque recette, récupérer les ingrédients
       const recettesDet = await Promise.all(
         r.data.map((rec: any) => recetteApi.detail(rec.id).then(x => x.data))
       );
@@ -51,7 +57,7 @@ export default function Production() {
       const planMap: Record<number, number> = {};
       pl.data.forEach((row: any) => { planMap[row.produit_id] = row.quantite; });
       setPlan(planMap);
-    } catch (err: any) {
+    } catch {
       setError('Impossible de charger les données');
     } finally {
       setLoading(false);
@@ -60,6 +66,7 @@ export default function Production() {
 
   useEffect(() => { loadAll(); }, [date]);
 
+  // ─── Calcul en temps réel ───
   const calc = useMemo(
     () => calculerProduction(produits, recettes, matieres, charges,
       Object.entries(plan).map(([id, quantite]) => ({ produit_id: +id, quantite }))),
@@ -70,28 +77,73 @@ export default function Production() {
     setPlan(p => ({ ...p, [produitId]: Math.max(0, Math.round(q)) }));
   };
 
-  const savePlan = async () => {
-    try {
-      await planApi.save({
-        date_production: date,
-        items: Object.entries(plan).map(([id, quantite]) => ({
-          produit_id: +id,
-          quantite,
-        })),
+  // ═══════════════════════════════════════════════════════════
+  // ✅ ENREGISTRER = sauvegarde + déduction du stock
+  // ═══════════════════════════════════════════════════════════
+ const enregistrerProduction = async () => {
+  setConfirmEnregistrer(false);
+  setEnregistrant(true);
+
+  try {
+    const items = Object.entries(plan)
+      .filter(([_, q]) => q > 0)
+      .map(([id, quantite]) => ({ produit_id: +id, quantite }));
+
+    if (items.length === 0) {
+      setResultEnregistrer({
+        variant: 'warning',
+        title: 'Aucune quantité à enregistrer',
+        icon: '⚠️',
+        message: 'Saisissez d\'abord des quantités dans le tableau.',
+        actions: [{ label: 'OK', variant: 'primary', onClick: () => setResultEnregistrer(null) }],
       });
-      alert('✅ Plan enregistré');
-    } catch {
-      alert('Erreur lors de l\'enregistrement');
+      setEnregistrant(false);
+      return;
     }
-  };
+
+    // 1. Sauvegarder le plan
+    await planApi.save({ date_production: date, items });
+
+    // 2. Enregistrer la production (plus de déduction ici)
+    await productionApi.valider({ items, date_production: date });
+
+    // ✅ Popup simple (plus de tableau de déduction)
+    setResultEnregistrer({
+      variant: 'success',
+      title: 'Production enregistrée',
+      icon: '✓',
+      subtitle: 'Le plan de production a été sauvegardé',
+      details: [
+        { label: 'Produits enregistrés', value: `${items.length}` },
+        { label: 'Total unités', value: `${items.reduce((s, i) => s + i.quantite, 0)} u.` },
+      ],
+      message: '💡 Le stock a déjà été déduit lors de la création des recettes.',
+      actions: [
+        { label: '✓ OK', variant: 'primary', onClick: () => setResultEnregistrer(null) },
+      ],
+    });
+
+    loadAll();
+  } catch (err: any) {
+    setResultEnregistrer({
+      variant: 'danger',
+      title: 'Erreur lors de l\'enregistrement',
+      icon: '✕',
+      message: err.response?.data?.message || 'Une erreur est survenue',
+      actions: [{ label: 'Fermer', variant: 'primary', onClick: () => setResultEnregistrer(null) }],
+    });
+  } finally {
+    setEnregistrant(false);
+  }
+};
 
   const copyBon = () => {
     const text = `BON DE PRODUCTION — ${date}\n\n` +
-      calc.rows.filter((r: { quantite: number; }) => r.quantite > 0)
-        .map((r: { produit: { nom: any; }; quantite: any; poids_paton_g: any; }) => `${r.produit.nom} : ${r.quantite} pièces (pâton ${r.poids_paton_g} g)`)
+      calc.rows.filter((r: any) => r.quantite > 0)
+        .map((r: any) => `${r.produit.nom} : ${r.quantite} pièces (pâton ${r.poids_paton_g} g)`)
         .join('\n') +
       `\n\nMATIÈRES À SORTIR\n` +
-      calc.besoins.map((b: { matiere: { nom_produit: any; }; grammes: number; }) =>
+      calc.besoins.map((b: any) =>
         `${b.matiere.nom_produit} : ${(b.grammes / 1000).toFixed(2)} kg`
       ).join('\n') +
       `\n\nCA prévu : ${formatFCFA(calc.total_ca)} | Coût : ${formatFCFA(calc.total_cout)} | Marge : ${formatFCFA(calc.total_marge)}`;
@@ -134,19 +186,61 @@ export default function Production() {
         ))}
       </div>
 
-      {tab === 'plan' && <TabPlan calc={calc} plan={plan} setQte={setQte} onSave={savePlan} onCopy={copyBon} />}
+      {tab === 'plan' && (
+        <TabPlan
+          calc={calc}
+          plan={plan}
+          setQte={setQte}
+          onSave={() => setConfirmEnregistrer(true)}
+          onCopy={copyBon}
+          validating={enregistrant}
+        />
+      )}
       {tab === 'mp' && <TabMatieres matieres={matieres} onReload={loadAll} />}
-      {tab === 'recettes' && <TabRecettes recettes={recettes} matieres={matieres} onReload={loadAll} />}
+      {tab === 'recettes' && (
+        <TabRecettes
+          recettes={recettes}
+          matieres={matieres}
+          produits={produits}
+          onReload={loadAll}
+        />
+      )}
       {tab === 'produits' && <TabProduits produits={produits} recettes={recettes} onReload={loadAll} />}
       {tab === 'charges' && <TabCharges charges={charges} onReload={loadAll} />}
+
+      {/* Confirmation d'enregistrement */}
+      <ConfirmDialog
+        open={confirmEnregistrer}
+        title="Enregistrer la production ?"
+        message={`${Object.values(plan).filter(q => q > 0).length} produit(s) vont être enregistrés. Le stock des matières premières sera automatiquement déduit selon les recettes.`}
+        confirmLabel="💾 Enregistrer"
+        variant="primary"
+        icon="💾"
+        onConfirm={enregistrerProduction}
+        onCancel={() => setConfirmEnregistrer(false)}
+        loading={enregistrant}
+      />
+
+      <ResultDialog
+        open={!!resultEnregistrer}
+        title={resultEnregistrer?.title || ''}
+        subtitle={resultEnregistrer?.subtitle}
+        icon={resultEnregistrer?.icon}
+        variant={resultEnregistrer?.variant || 'success'}
+        message={resultEnregistrer?.message}
+        details={resultEnregistrer?.details}
+        table={resultEnregistrer?.table}
+        actions={resultEnregistrer?.actions}
+        onClose={() => setResultEnregistrer(null)}
+      />
     </div>
   );
 }
 
-/* ============================================================
-   TAB 1 — Production du jour (le tableau principal)
-   ============================================================ */
-function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
+/* ═══════════════════════════════════════════════════════════
+   TAB 1 — Production du jour
+   ═══════════════════════════════════════════════════════════ */
+function TabPlan({ calc, plan, setQte, onSave, onCopy, validating }: any) {
   const nonConformes = calc.rows.filter((r: any) => r.conforme === false && r.quantite > 0);
   const margeMax = Math.max(...calc.rows.map((r: any) => Math.abs(r.marge_unitaire)), 1);
 
@@ -154,7 +248,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
     <>
       {nonConformes.length > 0 && (
         <div style={{
-          borderLeft: '4px solid var(--color-danger)',
+          borderLeft: '4px solid var(--danger)',
           background: '#FDECEA',
           padding: '12px 16px',
           borderRadius: 8,
@@ -174,7 +268,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
         <div className="stat-card">
           <div className="stat-label">Coût de revient</div>
           <div className="stat-value" style={{ fontSize: 20 }}>{formatFCFA(calc.total_cout)}</div>
-          <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
             {formatFCFA(calc.total_matiere)} mat. + {formatFCFA(calc.total_charges)} charges
           </div>
         </div>
@@ -182,11 +276,11 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
           <div className="stat-label">Marge prévue</div>
           <div className="stat-value" style={{
             fontSize: 20,
-            color: calc.total_marge < 0 ? 'var(--color-danger)' : 'var(--color-success)',
+            color: calc.total_marge < 0 ? 'var(--danger)' : 'var(--success)',
           }}>
             {formatFCFA(calc.total_marge)}
           </div>
-          <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
             {calc.total_ca > 0 ? Math.round((calc.total_marge / calc.total_ca) * 100) : 0}% du CA
           </div>
         </div>
@@ -216,7 +310,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
           </thead>
           <tbody>
             {calc.rows.length === 0 ? (
-              <tr><td colSpan={10} style={{ textAlign: 'center', padding: 32, color: 'var(--color-text-muted)' }}>
+              <tr><td colSpan={10} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted)' }}>
                 Aucun produit. Créez d'abord un produit dans l'onglet "Produits".
               </td></tr>
             ) : calc.rows.map((r: any) => (
@@ -236,7 +330,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
                 <td data-label="Poids cuit">
                   {Math.round(r.poids_cuit_g)} g
                   {r.produit.poids_homologue_g > 0 && (
-                    <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
                       {' '}/ {r.produit.poids_homologue_g}
                     </span>
                   )}
@@ -245,22 +339,20 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
                 <td data-label="Coût revient">{formatFCFA(r.cout_revient)}</td>
                 <td data-label="Prix">{formatFCFA(r.produit.prix_vente)}</td>
                 <td data-label="Marge/pce">
-                  <span style={{ color: r.marge_unitaire < 0 ? 'var(--color-danger)' : undefined }}>
+                  <span style={{ color: r.marge_unitaire < 0 ? 'var(--danger)' : undefined }}>
                     {formatFCFA(r.marge_unitaire)}
                   </span>
-                  <div style={{
-                    height: 4, background: '#eee', borderRadius: 2, marginTop: 4,
-                  }}>
+                  <div style={{ height: 4, background: '#eee', borderRadius: 2, marginTop: 4 }}>
                     <div style={{
                       height: '100%',
                       width: `${Math.abs(r.marge_unitaire) / margeMax * 100}%`,
-                      background: r.marge_unitaire < 0 ? 'var(--color-danger)' : 'var(--color-success)',
+                      background: r.marge_unitaire < 0 ? 'var(--danger)' : 'var(--success)',
                       borderRadius: 2,
                     }} />
                   </div>
                 </td>
                 <td data-label="Marge totale" style={{
-                  color: r.marge_totale < 0 ? 'var(--color-danger)' : undefined,
+                  color: r.marge_totale < 0 ? 'var(--danger)' : undefined,
                   fontWeight: 700,
                 }}>
                   {formatFCFA(r.marge_totale)}
@@ -280,12 +372,18 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
         </table>
       </div>
 
-      <div style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
-        <button onClick={onSave} className="btn-primary" style={{ width: 'auto' }}>
-          💾 Enregistrer le plan
+      {/* ✅ UN SEUL BOUTON : Enregistrer (= save + déduction) */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 28, flexWrap: 'wrap' }}>
+        <button
+          onClick={onSave}
+          disabled={validating}
+          className="btn-primary"
+          style={{ width: 'auto', marginTop: 0 }}
+        >
+          {validating ? 'Enregistrement...' : '💾 Enregistrer la production'}
         </button>
         <button onClick={onCopy} className="btn-secondary">
-          📋 Copier le bon de production
+          📋 Copier le bon
         </button>
       </div>
 
@@ -293,7 +391,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
         <div className="card">
           <h2 style={{ fontSize: 16, margin: '0 0 16px 0' }}>🌾 Besoins matières premières</h2>
           {calc.besoins.length === 0 ? (
-            <p style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>
+            <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
               Saisissez des quantités à produire
             </p>
           ) : (
@@ -307,7 +405,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
                     <td data-label="Matière">{b.matiere.nom_produit}</td>
                     <td data-label="Quantité">
                       {(b.grammes / 1000).toFixed(2)} kg
-                      <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
                         {' '}({(b.grammes / b.matiere.poids_unite_g).toFixed(2)} × {b.matiere.unite})
                       </span>
                     </td>
@@ -334,7 +432,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
                     {formatFCFA(Math.floor(r.pieces_par_sac) * r.produit.prix_vente)}
                   </td>
                   <td data-label="Marge/sac" style={{
-                    color: r.marge_unitaire < 0 ? 'var(--color-danger)' : undefined,
+                    color: r.marge_unitaire < 0 ? 'var(--danger)' : undefined,
                   }}>
                     {formatFCFA(Math.floor(r.pieces_par_sac) * r.marge_unitaire)}
                   </td>
@@ -345,7 +443,7 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
           <p style={{ marginTop: 12, fontSize: 14 }}>
             Marge sur matières couvre{' '}
             <strong style={{
-              color: calc.couverture_charges < 1 ? 'var(--color-danger)' : 'var(--color-success)',
+              color: calc.couverture_charges < 1 ? 'var(--danger)' : 'var(--success)',
             }}>
               {Math.round(calc.couverture_charges * 100)}%
             </strong>{' '}
@@ -357,20 +455,32 @@ function TabPlan({ calc, plan, setQte, onSave, onCopy }: any) {
   );
 }
 
-/* ============================================================
+/* ═══════════════════════════════════════════════════════════
    TAB 2 — Matières premières
-   ============================================================ */
+   ═══════════════════════════════════════════════════════════ */
 function TabMatieres({ matieres, onReload }: any) {
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [form, setForm] = useState({ nom_produit: '', unite: 'sac 50kg', poids_unite_g: 1000, prix_unitaire: 0, est_farine: false, seuil_alerte: 0, quantite: 0 });
+  const [form, setForm] = useState({
+    nom_produit: '',
+    unite: 'sac 50 kg',
+    poids_unite_g: 50000,
+    prix_unitaire: 0,
+    est_farine: false,
+    seuil_alerte: 0,
+    quantite: 0,
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ nom_produit: '', unite: 'kg', poids_unite_g: 1000, prix_unitaire: 0, est_farine: false, seuil_alerte: 0, quantite: 0 });
+    setForm({
+      nom_produit: '', unite: 'sac 50 kg', poids_unite_g: 50000,
+      prix_unitaire: 0, est_farine: false, seuil_alerte: 0, quantite: 0,
+    });
     setShowModal(true);
   };
+
   const openEdit = (m: any) => {
     setEditing(m);
     setForm({
@@ -385,11 +495,8 @@ function TabMatieres({ matieres, onReload }: any) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      if (editing) {
-        await stockApi.update(editing.id, form);
-      } else {
-        await stockApi.create(form);
-      }
+      if (editing) await stockApi.update(editing.id, form);
+      else await stockApi.create(form);
       setShowModal(false);
       onReload();
     } catch { alert('Erreur'); }
@@ -399,10 +506,10 @@ function TabMatieres({ matieres, onReload }: any) {
   return (
     <>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+        <p style={{ color: 'var(--text-muted)', margin: 0 }}>
           Indiquez le prix réel que vous payez pour chaque unité d'achat.
         </p>
-        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto', marginTop: 0 }}>
           ➕ Ajouter une matière
         </button>
       </div>
@@ -411,21 +518,29 @@ function TabMatieres({ matieres, onReload }: any) {
         <table className="data-table">
           <thead>
             <tr>
-              <th>Matière</th><th>Unité</th><th>Poids (g)</th>
-              <th>Prix unité</th><th>Prix au kg</th><th>Farine</th>
-              <th>Stock</th><th style={{ textAlign: 'right' }}>Actions</th>
+              <th>Matière</th>
+              <th>Unité</th>
+              <th>Poids (g)</th>
+              <th>Prix unité</th>
+              <th>Prix au kg</th>
+              <th>Stock</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {matieres.map((m: any) => (
               <tr key={m.id}>
-                <td data-label="Matière"><strong>{m.nom_produit}</strong></td>
+                <td data-label="Matière">
+                  <strong>{m.nom_produit}</strong>
+                  {m.est_farine && (
+                    <span className="badge badge-success" style={{ marginLeft: 6, fontSize: 10 }}>Farine</span>
+                  )}
+                </td>
                 <td data-label="Unité">{m.unite}</td>
                 <td data-label="Poids">{m.poids_unite_g} g</td>
                 <td data-label="Prix unité">{formatFCFA(m.prix_unitaire)}</td>
-                <td data-label="Prix au kg">{formatFCFA((Number(m.prix_unitaire) / Number(m.poids_unite_g)) * 1000)}</td>
-                <td data-label="Farine">
-                  {m.est_farine ? <span className="badge badge-success">Oui</span> : '—'}
+                <td data-label="Prix au kg">
+                  {formatFCFA((Number(m.prix_unitaire) / Number(m.poids_unite_g)) * 1000)}
                 </td>
                 <td data-label="Stock">{m.quantite} {m.unite}</td>
                 <td data-label="Actions" style={{ textAlign: 'right' }}>
@@ -449,13 +564,16 @@ function TabMatieres({ matieres, onReload }: any) {
               <label className="form-label">Nom</label>
               <input required value={form.nom_produit}
                 onChange={e => setForm({ ...form, nom_produit: e.target.value })}
-                className="form-input" />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                placeholder="Ex: Farine T55" className="form-input" autoFocus />
+
+              <div className="form-row">
                 <div>
                   <label className="form-label">Unité d'achat</label>
-                  <input required value={form.unite}
-                    onChange={e => setForm({ ...form, unite: e.target.value })}
-                    placeholder="sac 50 kg" className="form-input" />
+                  <UniteSelect
+                    value={form.unite}
+                    onChange={(unite, poids_g) => setForm({ ...form, unite, poids_unite_g: poids_g })}
+                    required
+                  />
                 </div>
                 <div>
                   <label className="form-label">Poids unité (g)</label>
@@ -464,7 +582,8 @@ function TabMatieres({ matieres, onReload }: any) {
                     className="form-input" />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+
+              <div className="form-row">
                 <div>
                   <label className="form-label">Prix unité (FCFA)</label>
                   <input type="number" required value={form.prix_unitaire}
@@ -473,21 +592,31 @@ function TabMatieres({ matieres, onReload }: any) {
                 </div>
                 <div>
                   <label className="form-label">Stock actuel</label>
-                  <input type="number" value={form.quantite}
+                  <input type="number" step="0.01" value={form.quantite}
                     onChange={e => setForm({ ...form, quantite: +e.target.value })}
                     className="form-input" />
                 </div>
               </div>
-              <label style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 16, cursor: 'pointer' }}>
+
+              <label className="form-label">🚨 Seuil d'alerte</label>
+              <input type="number" step="0.01" value={form.seuil_alerte}
+                onChange={e => setForm({ ...form, seuil_alerte: +e.target.value })}
+                placeholder="Ex: 10" className="form-input" />
+
+              <label style={{
+                display: 'flex', gap: 10, alignItems: 'center',
+                marginTop: 16, cursor: 'pointer',
+              }}>
                 <input type="checkbox" checked={form.est_farine}
                   onChange={e => setForm({ ...form, est_farine: e.target.checked })}
                   style={{ width: 20, height: 20 }} />
                 <span style={{ fontSize: 14, fontWeight: 600 }}>C'est de la farine (base des recettes)</span>
               </label>
+
               <div className="modal-footer">
                 <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
                 <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
-                  {submitting ? '...' : '✅ Enregistrer'}
+                  {submitting ? '...' : editing ? '💾 Enregistrer' : '✅ Créer'}
                 </button>
               </div>
             </form>
@@ -498,98 +627,256 @@ function TabMatieres({ matieres, onReload }: any) {
   );
 }
 
-/* ============================================================
-   TAB 3 — Recettes (ingrédients en g pour 1 kg de farine)
-   ============================================================ */
-function TabRecettes({ recettes, matieres, onReload }: any) {
+/* ═══════════════════════════════════════════════════════════
+   TAB 3 — Recettes (avec suppression en cascade)
+   ═══════════════════════════════════════════════════════════ */
+function TabRecettes({ recettes, matieres, produits, onReload }: any) {
   const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState({ nom: '', description: '', ingredients: [] as any[] });
   const [submitting, setSubmitting] = useState(false);
+  const [confirmCreate, setConfirmCreate] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<any>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [resultDialog, setResultDialog] = useState<any>(null);
 
   const openCreate = () => {
-    setEditing(null);
     setForm({ nom: '', description: '', ingredients: [{ stock_id: 0, quantite: 1000 }] });
     setShowModal(true);
   };
-  const openEdit = (r: any) => {
-    setEditing(r);
-    setForm({
-      nom: r.nom, description: r.description || '',
-      ingredients: (r.ingredients || []).map((i: any) => ({
-        stock_id: i.stock_id, quantite: Number(i.quantite),
-      })),
-    });
-    setShowModal(true);
+
+  // Étape 1 : valider le formulaire puis demander confirmation
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const valid = form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0);
+    if (valid.length === 0) {
+      alert('Au moins un ingrédient valide');
+      return;
+    }
+    setConfirmCreate(true);
   };
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Étape 2 : créer + afficher le résultat avec les déductions
+  const doCreate = async () => {
+    setConfirmCreate(false);
     setSubmitting(true);
+
     try {
       const valid = form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0);
-      if (valid.length === 0) { alert('Au moins un ingrédient valide'); return; }
-      await recetteApi.create({
-        nom: form.nom, description: form.description,
-        prix_vente: 0, quantite_produite: 0,
+
+      const { data } = await recetteApi.create({
+        nom: form.nom,
+        description: form.description,
+        prix_vente: 0,
+        quantite_produite: 0,
         ingredients: valid,
       });
+
+      const deductions = data.deductions || [];
+      const alertes = data.alertes_stock || [];
+      const insuffisants = deductions.filter((d: any) => Number(d.stock_apres) < 0);
+
+      let variant: 'success' | 'warning' | 'danger' = 'success';
+      let title = 'Recette créée';
+      let icon = '✓';
+      let subtitle = 'Stock des matières premières mis à jour';
+
+      if (insuffisants.length > 0) {
+        variant = 'danger';
+        title = 'Recette créée — Stock insuffisant';
+        icon = '⛔';
+        subtitle = `${insuffisants.length} matière(s) en rupture`;
+      } else if (alertes.length > 0) {
+        variant = 'warning';
+        title = 'Recette créée — Attention';
+        icon = '⚠️';
+        subtitle = `${alertes.length} matière(s) sous le seuil d'alerte`;
+      }
+
+      const tableRows = deductions.map((d: any) => {
+        const apres = Number(d.stock_apres);
+        const alerte = apres < 0;
+        const sousSeuil = !alerte && d.alerte;
+        const grammes = Number(d.quantite_deduite_g);
+
+        return [
+          { text: d.nom, bold: true },
+          { text: `${grammes.toFixed(0)} g`, color: 'var(--text-muted)' },
+          { text: `−${Number(d.quantite_deduite_unite).toFixed(2)} ${d.unite}`, bold: true },
+          { text: `${Number(d.stock_avant).toFixed(2)}` },
+          {
+            text: `${apres.toFixed(2)} ${d.unite}`,
+            color: alerte ? 'var(--danger)' : sousSeuil ? 'var(--warning)' : 'var(--success)',
+            bold: true,
+          },
+          {
+            text: alerte ? '⛔ Rupture' : sousSeuil ? '⚠️ Sous seuil' : '✓ OK',
+            color: alerte ? 'var(--danger)' : sousSeuil ? 'var(--warning)' : 'var(--success)',
+            bold: true,
+          },
+        ];
+      });
+
+      setResultDialog({
+        variant,
+        title,
+        icon,
+        subtitle,
+        details: [
+          { label: 'Recette créée', value: '1' },
+          { label: 'Ingrédients', value: `${valid.length}` },
+          { label: 'Matières déduites', value: `${deductions.length}` },
+          { label: 'Alertes', value: `${alertes.length}`, color: alertes.length > 0 ? 'warning' : 'success' },
+        ],
+        table: deductions.length > 0 ? {
+          headers: ['Matière', 'En grammes', 'Déduit', 'Avant', 'Reste après', 'Statut'],
+          rows: tableRows,
+        } : undefined,
+        message: deductions.length === 0
+          ? 'Aucune matière première déduite.'
+          : undefined,
+        actions: [
+          { label: '✓ OK', variant: 'primary', onClick: () => setResultDialog(null) },
+        ],
+      });
+
       setShowModal(false);
       onReload();
-    } catch { alert('Erreur'); }
-    finally { setSubmitting(false); }
+    } catch (err: any) {
+      setResultDialog({
+        variant: 'danger',
+        title: 'Erreur lors de la création',
+        icon: '✕',
+        message: err.response?.data?.message || 'Une erreur est survenue',
+        actions: [{ label: 'Fermer', variant: 'primary', onClick: () => setResultDialog(null) }],
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const doDelete = async () => {
+    if (!confirmDelete) return;
+    setDeleting(true);
+    try {
+      const { data } = await recetteApi.remove(confirmDelete.id);
+      setConfirmDelete(null);
+
+      const nbProduits = Number(data.produits_supprimes) || 0;
+
+      setResultDialog({
+        variant: 'success',
+        title: 'Recette supprimée',
+        icon: '🗑️',
+        message: data.avertissement || `"${confirmDelete.nom}" a été supprimée.`,
+        details: nbProduits > 0 ? [
+          { label: 'Recette supprimée', value: '1' },
+          { label: 'Produits liés supprimés', value: `${nbProduits}`, color: 'warning' },
+        ] : undefined,
+        table: nbProduits > 0 && data.produits ? {
+          headers: ['Produit supprimé'],
+          rows: data.produits.map((p: any) => [{ text: p.nom, bold: true }]),
+        } : undefined,
+        actions: [{ label: '✓ OK', variant: 'primary', onClick: () => setResultDialog(null) }],
+      });
+      onReload();
+    } catch (err: any) {
+      setConfirmDelete(null);
+      const msg = err.response?.data?.message || 'Erreur';
+      setResultDialog({
+        variant: 'danger',
+        title: 'Impossible de supprimer',
+        icon: '⛔',
+        message: msg,
+        actions: [{ label: 'OK', variant: 'primary', onClick: () => setResultDialog(null) }],
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const produitsLiesDe = (recetteId: number) =>
+    (produits || []).filter((p: any) => p.recette_id === recetteId);
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
-          Quantités pour 1 kg de farine. Le coût de chaque recette est calculé automatiquement.
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>
+          Quantités pour 1 kg de farine. <strong>Les ingrédients seront déduits du stock à la création.</strong>
         </p>
-        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto', marginTop: 0 }}>
           ➕ Nouvelle recette
         </button>
       </div>
 
-      <div className="grid-cards">
-        {recettes.map((r: any) => {
-          const totalG = (r.ingredients || []).reduce((s: number, i: any) => s + Number(i.quantite), 0);
-          return (
-            <div key={r.id} className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start' }}>
+      {recettes.length === 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: 32 }}>
+          <div style={{ fontSize: 32, marginBottom: 8 }}>📖</div>
+          <h3 style={{ margin: '0 0 8px' }}>Aucune recette</h3>
+          <p style={{ color: 'var(--text-muted)', margin: '0 0 16px' }}>Créez votre première recette.</p>
+          <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>Créer</button>
+        </div>
+      ) : (
+        <div className="grid-cards">
+          {recettes.map((r: any) => {
+            const totalG = (r.ingredients || []).reduce((s: number, i: any) => s + Number(i.quantite), 0);
+            const nbProduitsLies = produitsLiesDe(r.id).length;
+            return (
+              <div key={r.id} className="card" style={{ display: 'flex', flexDirection: 'column' }}>
                 <h3 style={{ margin: 0 }}>{r.nom}</h3>
-                <button onClick={() => openEdit(r)} className="btn-secondary"
-                  style={{ padding: '4px 10px', fontSize: 12 }}>✏️</button>
-              </div>
-              {r.description && <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>{r.description}</p>}
-              <div style={{ marginTop: 12, fontSize: 13 }}>
-                <strong>Total pâte :</strong> {(totalG / 1000).toFixed(2)} kg pour 1 kg de farine
-              </div>
-              <div style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-muted)' }}>
-                {(r.ingredients || []).length} ingrédient(s)
-              </div>
-            </div>
-          );
-        })}
-      </div>
+                {r.description && <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{r.description}</p>}
+                <div style={{ marginTop: 12, fontSize: 13 }}>
+                  <strong>Total pâte :</strong> {(totalG / 1000).toFixed(2)} kg
+                </div>
+                <div style={{ marginTop: 6, fontSize: 13, color: 'var(--text-muted)' }}>
+                  {(r.ingredients || []).length} ingrédient(s)
+                </div>
 
+                {nbProduitsLies > 0 && (
+                  <div style={{
+                    marginTop: 10, padding: '6px 10px',
+                    background: 'var(--warning-soft)',
+                    borderRadius: 'var(--r-sm)',
+                    fontSize: 12,
+                    color: 'var(--warning)',
+                    fontWeight: 600,
+                  }}>
+                    ⚠️ Utilisée par {nbProduitsLies} produit(s)
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 14 }}>
+                  <button
+                    onClick={() => setConfirmDelete(r)}
+                    className="btn-logout"
+                    style={{ flex: 1, padding: '8px 12px', fontSize: 13 }}
+                  >
+                    🗑️ Supprimer
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modale création */}
       {showModal && (
         <div className="modal-overlay" onClick={() => setShowModal(false)}>
           <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: 620 }}>
             <div className="modal-header">
-              <h2 className="modal-title">{editing ? 'Modifier' : 'Nouvelle'} recette</h2>
+              <h2 className="modal-title">Nouvelle recette</h2>
               <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
             </div>
             <form onSubmit={submit}>
               <label className="form-label">Nom</label>
               <input required value={form.nom}
                 onChange={e => setForm({ ...form, nom: e.target.value })}
-                className="form-input" />
+                className="form-input" autoFocus />
               <label className="form-label">Description</label>
               <input value={form.description}
                 onChange={e => setForm({ ...form, description: e.target.value })}
                 className="form-input" />
-              <label className="form-label">Ingrédients (grammes pour 1 kg de farine)</label>
+              <label className="form-label">Ingrédients (g pour 1 kg farine)</label>
               {form.ingredients.map((ing, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                   <select value={ing.stock_id}
@@ -601,7 +888,9 @@ function TabRecettes({ recettes, matieres, onReload }: any) {
                     className="form-input" style={{ flex: 2 }}>
                     <option value={0}>-- Choisir --</option>
                     {matieres.map((m: any) => (
-                      <option key={m.id} value={m.id}>{m.nom_produit}</option>
+                      <option key={m.id} value={m.id}>
+                        {m.nom_produit} ({Number(m.quantite).toFixed(2)} {m.unite})
+                      </option>
                     ))}
                   </select>
                   <input type="number" min="0" value={ing.quantite}
@@ -611,6 +900,7 @@ function TabRecettes({ recettes, matieres, onReload }: any) {
                       setForm({ ...form, ingredients: next });
                     }}
                     className="form-input" style={{ flex: 1 }} />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>g</span>
                   <button type="button" onClick={() => {
                     setForm({ ...form, ingredients: form.ingredients.filter((_, i) => i !== idx) });
                   }} className="btn-logout" style={{ padding: '6px 10px' }}>🗑️</button>
@@ -620,36 +910,93 @@ function TabRecettes({ recettes, matieres, onReload }: any) {
                 ...form,
                 ingredients: [...form.ingredients, { stock_id: 0, quantite: 0 }],
               })} className="btn-secondary" style={{ marginTop: 8 }}>
-                ➕ Ajouter un ingrédient
+                ➕ Ajouter
               </button>
               <div className="modal-footer">
                 <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Annuler</button>
                 <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: 0 }}>
-                  {submitting ? '...' : '✅ Enregistrer'}
+                  {submitting ? '...' : '✅ Créer'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* Confirmation création avec déduction */}
+      <ConfirmDialog
+        open={confirmCreate}
+        title="Créer la recette et déduire le stock ?"
+        message={`${form.ingredients.filter(i => i.stock_id > 0 && i.quantite > 0).length} ingrédient(s) vont être déduits du stock selon les quantités saisies. Cette action est irréversible.`}
+        confirmLabel="✅ Créer + déduire"
+        variant="primary"
+        icon="📖"
+        onConfirm={doCreate}
+        onCancel={() => setConfirmCreate(false)}
+        loading={submitting}
+      />
+
+      {/* Confirmation suppression */}
+      {confirmDelete && (() => {
+        const produitsLies = produitsLiesDe(confirmDelete.id);
+        const hasProduits = produitsLies.length > 0;
+        const message = hasProduits
+          ? `"${confirmDelete.nom}" sera définitivement supprimée AINSI QUE ${produitsLies.length} produit(s) lié(s) : ${produitsLies.map((p: any) => p.nom).join(', ')}. Les matières premières restent dans le stock.`
+          : `"${confirmDelete.nom}" sera définitivement supprimée.`;
+
+        return (
+          <ConfirmDialog
+            open={true}
+            title={hasProduits ? 'Supprimer la recette ET ses produits ?' : 'Supprimer cette recette ?'}
+            message={message}
+            confirmLabel={hasProduits ? '🗑️ Tout supprimer' : '🗑️ Supprimer'}
+            variant="danger"
+            icon={hasProduits ? '⚠️' : '🗑️'}
+            onConfirm={doDelete}
+            onCancel={() => setConfirmDelete(null)}
+            loading={deleting}
+          />
+        );
+      })()}
+
+      {/* ResultDialog */}
+      <ResultDialog
+        open={!!resultDialog}
+        title={resultDialog?.title || ''}
+        subtitle={resultDialog?.subtitle}
+        icon={resultDialog?.icon}
+        variant={resultDialog?.variant || 'success'}
+        message={resultDialog?.message}
+        details={resultDialog?.details}
+        table={resultDialog?.table}
+        actions={resultDialog?.actions}
+        onClose={() => setResultDialog(null)}
+      />
     </>
   );
 }
 
-/* ============================================================
+/* ═══════════════════════════════════════════════════════════
    TAB 4 — Produits
-   ============================================================ */
+   ═══════════════════════════════════════════════════════════ */
 function TabProduits({ produits, recettes, onReload }: any) {
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [form, setForm] = useState({ recette_id: 0, nom: '', poids_paton_g: 100, perte_cuisson_pct: 12, prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0 });
+  const [form, setForm] = useState({
+    recette_id: 0, nom: '', poids_paton_g: 100, perte_cuisson_pct: 12,
+    prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0,
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ recette_id: recettes[0]?.id ?? 0, nom: '', poids_paton_g: 100, perte_cuisson_pct: 12, prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0 });
+    setForm({
+      recette_id: recettes[0]?.id ?? 0, nom: '', poids_paton_g: 100,
+      perte_cuisson_pct: 12, prix_vente: 0, poids_homologue_g: 0, prix_homologue: 0,
+    });
     setShowModal(true);
   };
+
   const openEdit = (p: any) => {
     setEditing(p);
     setForm({
@@ -677,10 +1024,10 @@ function TabProduits({ produits, recettes, onReload }: any) {
   return (
     <>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+        <p style={{ color: 'var(--text-muted)', margin: 0 }}>
           Pour les pains homologués, renseignez le poids et le prix fixés (0 = prix libre).
         </p>
-        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }} disabled={recettes.length === 0}>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto', marginTop: 0 }} disabled={recettes.length === 0}>
           ➕ Ajouter un produit
         </button>
       </div>
@@ -726,7 +1073,7 @@ function TabProduits({ produits, recettes, onReload }: any) {
               <label className="form-label">Nom</label>
               <input required value={form.nom}
                 onChange={e => setForm({ ...form, nom: e.target.value })}
-                className="form-input" />
+                className="form-input" autoFocus />
               <label className="form-label">Recette</label>
               <select required value={form.recette_id}
                 onChange={e => setForm({ ...form, recette_id: +e.target.value })}
@@ -735,7 +1082,7 @@ function TabProduits({ produits, recettes, onReload }: any) {
                   <option key={r.id} value={r.id}>{r.nom}</option>
                 ))}
               </select>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="form-row">
                 <div>
                   <label className="form-label">Pâton (g)</label>
                   <input type="number" required value={form.poids_paton_g}
@@ -753,7 +1100,7 @@ function TabProduits({ produits, recettes, onReload }: any) {
               <input type="number" required value={form.prix_vente}
                 onChange={e => setForm({ ...form, prix_vente: +e.target.value })}
                 className="form-input" />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="form-row">
                 <div>
                   <label className="form-label">Poids homologué (g, 0=libre)</label>
                   <input type="number" value={form.poids_homologue_g}
@@ -781,9 +1128,9 @@ function TabProduits({ produits, recettes, onReload }: any) {
   );
 }
 
-/* ============================================================
+/* ═══════════════════════════════════════════════════════════
    TAB 5 — Charges
-   ============================================================ */
+   ═══════════════════════════════════════════════════════════ */
 function TabCharges({ charges, onReload }: any) {
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -823,10 +1170,10 @@ function TabCharges({ charges, onReload }: any) {
   return (
     <>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+        <p style={{ color: 'var(--text-muted)', margin: 0 }}>
           Charges d'une journée de production. Réparties au prorata du poids de pâte.
         </p>
-        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto' }}>
+        <button onClick={openCreate} className="btn-primary" style={{ width: 'auto', marginTop: 0 }}>
           ➕ Ajouter une charge
         </button>
       </div>
@@ -853,7 +1200,7 @@ function TabCharges({ charges, onReload }: any) {
                 </td>
               </tr>
             ))}
-            <tr style={{ background: '#F4EDE5', fontWeight: 700 }}>
+            <tr style={{ background: 'var(--surface-2)', fontWeight: 700 }}>
               <td data-label="Charge">Total du jour</td>
               <td data-label="Montant">{formatFCFA(total)}</td>
               <td></td>
@@ -873,7 +1220,7 @@ function TabCharges({ charges, onReload }: any) {
               <label className="form-label">Libellé</label>
               <input required value={form.libelle}
                 onChange={e => setForm({ ...form, libelle: e.target.value })}
-                className="form-input" />
+                className="form-input" autoFocus />
               <label className="form-label">Montant / jour (FCFA)</label>
               <input type="number" required value={form.montant_jour}
                 onChange={e => setForm({ ...form, montant_jour: +e.target.value })}
