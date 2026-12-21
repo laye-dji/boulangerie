@@ -4,7 +4,6 @@ import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 
-
 interface Tenant {
   id: number;
   nom: string;
@@ -20,12 +19,12 @@ export default function Boutiques() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Tenant | null>(null);
   const [error, setError] = useState('');
-  const [toggling, setToggling] = useState<number | null>(null);
+  const [togglingActif, setTogglingActif] = useState<number | null>(null);
 
   const [form, setForm] = useState({ nom: '', adresse: '', actif: true });
 
- const [confirmToggleSuivi, setConfirmToggleSuivi] = useState<Tenant | null>(null);
-const [togglingSuivi, setTogglingSuivi] = useState(false);
+  const [confirmToggleSuivi, setConfirmToggleSuivi] = useState<Tenant | null>(null);
+  const [togglingSuivi, setTogglingSuivi] = useState(false);
 
   const load = async () => {
     try {
@@ -68,6 +67,7 @@ const [togglingSuivi, setTogglingSuivi] = useState(false);
   };
 
   const toggleActif = async (t: Tenant) => {
+    setTogglingActif(t.id);
     try {
       await tenantApi.update(t.id, {
         nom: t.nom,
@@ -77,43 +77,27 @@ const [togglingSuivi, setTogglingSuivi] = useState(false);
       load();
     } catch {
       setError('Erreur lors du changement de statut');
+    } finally {
+      setTogglingActif(null);
     }
   };
 
-  // ✅ Nouveau : toggle suivi direct
-
-const doToggleSuivi = async () => {
-  if (!confirmToggleSuivi) return;
-  const t = confirmToggleSuivi;
-  const newSuivi = !t.suivi;
-  setTogglingSuivi(true);
-  try {
-    await demandeSuiviApi.toggleTenant(t.id, newSuivi);
-    await load();
-    setConfirmToggleSuivi(null);
-  } catch (err: any) {
-    setError(err.response?.data?.message || 'Erreur');
-  } finally {
-    setTogglingSuivi(false);
-  }
-};
-
-// Dans le JSX :
-<ConfirmDialog
-  open={!!confirmToggleSuivi}
-  title={confirmToggleSuivi?.suivi ? 'Désactiver le suivi ?' : 'Activer le suivi ?'}
-  message={
-    confirmToggleSuivi?.suivi
-      ? `"${confirmToggleSuivi?.nom}" ne sera plus suivie par l'administrateur. Ses données redeviendront privées.`
-      : `"${confirmToggleSuivi?.nom}" sera suivie par l'administrateur. Il pourra consulter recettes, productions, ventes et marges.`
-  }
-  confirmLabel={confirmToggleSuivi?.suivi ? '🚫 Désactiver' : '✅ Activer'}
-  variant={confirmToggleSuivi?.suivi ? 'danger' : 'primary'}
-  icon={confirmToggleSuivi?.suivi ? '🚫' : '🔍'}
-  onConfirm={doToggleSuivi}
-  onCancel={() => setConfirmToggleSuivi(null)}
-  loading={togglingSuivi}
-/>
+  // ✅ Toggle suivi direct
+  const doToggleSuivi = async () => {
+    if (!confirmToggleSuivi) return;
+    const t = confirmToggleSuivi;
+    const newSuivi = !t.suivi;
+    setTogglingSuivi(true);
+    try {
+      await demandeSuiviApi.toggleTenant(t.id, newSuivi);
+      await load();
+      setConfirmToggleSuivi(null);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erreur');
+    } finally {
+      setTogglingSuivi(false);
+    }
+  };
 
   return (
     <div className="page-container">
@@ -193,20 +177,6 @@ const doToggleSuivi = async () => {
                 gap: 14,
               }}
             >
-
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                width: 'fit-content',
-                padding: '4px 8px',
-                borderRadius: 999,
-                fontSize: 11,
-                fontWeight: 700,
-                background: t.suivi ? 'var(--success-soft)' : 'var(--surface-2)',
-                color: t.suivi ? 'var(--success)' : 'var(--text-muted)',
-              }}>
-                {t.suivi ? '🔍 Suivi' : '— Non suivi'}
-              </span>
               {/* En-tête carte */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -224,7 +194,7 @@ const doToggleSuivi = async () => {
                 </span>
               </div>
 
-              {/* ✅ Section suivi avec toggle switch */}
+              {/* Section suivi avec toggle switch */}
               <div style={{
                 padding: 12,
                 background: t.suivi ? 'var(--success-soft)' : 'var(--surface-2)',
@@ -253,7 +223,7 @@ const doToggleSuivi = async () => {
                   {/* Toggle switch */}
                   <button
                     onClick={() => setConfirmToggleSuivi(t)}
-                    disabled={toggling === t.id}
+                    disabled={togglingSuivi}
                     aria-label={t.suivi ? 'Désactiver le suivi' : 'Activer le suivi'}
                     style={{
                       position: 'relative',
@@ -262,10 +232,10 @@ const doToggleSuivi = async () => {
                       borderRadius: 14,
                       border: 'none',
                       background: t.suivi ? 'var(--success)' : 'var(--border-strong)',
-                      cursor: toggling === t.id ? 'wait' : 'pointer',
+                      cursor: togglingSuivi ? 'wait' : 'pointer',
                       transition: 'background 0.2s',
                       flexShrink: 0,
-                      opacity: toggling === t.id ? 0.6 : 1,
+                      opacity: togglingSuivi ? 0.6 : 1,
                       padding: 0,
                     }}
                   >
@@ -284,7 +254,7 @@ const doToggleSuivi = async () => {
                       justifyContent: 'center',
                       fontSize: 10,
                     }}>
-                      {toggling === t.id ? '⏳' : ''}
+                      {togglingSuivi ? '⏳' : ''}
                     </span>
                   </button>
                 </div>
@@ -333,16 +303,36 @@ const doToggleSuivi = async () => {
                 </button>
                 <button
                   onClick={() => toggleActif(t)}
+                  disabled={togglingActif === t.id}
                   className="btn-secondary"
                   style={{ padding: '6px 12px', fontSize: 12, flex: 1 }}
                 >
-                  {t.actif ? '⏸️ Désactiver' : '▶️ Activer'}
+                  {togglingActif === t.id
+                    ? '...'
+                    : t.actif ? '⏸️ Désactiver' : '▶️ Activer'}
                 </button>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      {/* ✅ ConfirmDialog MAINTENANT dans le JSX */}
+      <ConfirmDialog
+        open={!!confirmToggleSuivi}
+        title={confirmToggleSuivi?.suivi ? 'Désactiver le suivi ?' : 'Activer le suivi ?'}
+        message={
+          confirmToggleSuivi?.suivi
+            ? `"${confirmToggleSuivi?.nom}" ne sera plus suivie par l'administrateur. Ses données redeviendront privées.`
+            : `"${confirmToggleSuivi?.nom}" sera suivie par l'administrateur. Il pourra consulter recettes, productions, ventes et marges.`
+        }
+        confirmLabel={confirmToggleSuivi?.suivi ? '🚫 Désactiver' : '✅ Activer'}
+        variant={confirmToggleSuivi?.suivi ? 'danger' : 'primary'}
+        icon={confirmToggleSuivi?.suivi ? '🚫' : '🔍'}
+        onConfirm={doToggleSuivi}
+        onCancel={() => setConfirmToggleSuivi(null)}
+        loading={togglingSuivi}
+      />
     </div>
   );
 }
