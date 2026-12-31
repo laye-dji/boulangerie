@@ -42,6 +42,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+
         runtimeCaching: [
           {
             // API calls : NetworkFirst (essaie le réseau, sinon cache)
@@ -85,4 +86,16 @@ export default defineConfig({
       },
     },
   },
+  build: {
+  rollupOptions: {
+    output: {
+      manualChunks: {
+        'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+        'leaflet-vendor': ['leaflet', 'react-leaflet'],
+        'axios': ['axios'],
+      },
+    },
+  },
+  chunkSizeWarningLimit: 800,
+},
 });
