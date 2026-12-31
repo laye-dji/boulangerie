@@ -1,5 +1,11 @@
-backend/node_modules
 backend/.env
-frontend/node_modules
-# frontend/dev-dist
-# frontend/.npmrc
+backend/.env.local
+backend/.env.*.local
+backend/node_modules/
+backend/dist/
+backend/uploads/
+    frontend/node_modules
+    frontend/dev-dist
+    frontend/.npmrcnode_modules/
+    frontend/node_modules/
+node_modules/
