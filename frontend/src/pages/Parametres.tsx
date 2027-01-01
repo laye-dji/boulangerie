@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
-import { demandeSuiviApi, positionApi, logoApi } from '../api';
+import { API_URL, demandeSuiviApi, positionApi, logoApi } from '../api';
 import PageHeader from '../components/ui/PageHeader';
 import { useToast } from '../components/ui/Toast';
 
@@ -561,7 +561,7 @@ const handleLogoRemove = async () => {
           padding: 12,
         }}>
           <img
-            src={`http://localhost:5000${logoUrl}`}
+            src={`${API_URL}${logoUrl}`}
             alt="Logo boulangerie"
             style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
           />

@@ -1,4 +1,5 @@
 import React from 'react';
+import { API_URL } from '../../api';
 
 interface Props {
   title: string;
@@ -88,7 +89,7 @@ export default function PrintLayout({ title, subtitle, meta, children, onClose, 
             {/* {logoUrl && (
               <div style={{ marginBottom: 16 }}>
                 <img
-                  src={`http://localhost:5000${logoUrl}`}
+                  src={`${API_URL}${logoUrl}`}
                   alt="Logo boulangerie"
                   style={{ maxWidth: 100, maxHeight: 100, objectFit: 'contain' }}
                 />
@@ -97,7 +98,7 @@ export default function PrintLayout({ title, subtitle, meta, children, onClose, 
            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 4 }}>
   {logoUrl ? (
     <img
-      src={`http://localhost:5000${logoUrl}`}
+      src={`${API_URL}${logoUrl}`}
       alt="Logo"
       style={{ height: 56, maxWidth: 120, objectFit: 'contain' }}
     />

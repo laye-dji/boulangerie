@@ -1,4 +1,5 @@
 backend/.env
+backend/src/.env
 backend/.env.local
 backend/.env.*.local
 backend/node_modules/

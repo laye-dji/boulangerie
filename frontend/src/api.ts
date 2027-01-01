@@ -1,16 +1,38 @@
 import axios from 'axios';
 
-// const api = axios.create({ baseURL: 'http://localhost:5000/api' });
-const api = axios.create({
-  baseURL: `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
-});
+// Adresse du backend (VITE_API_URL en production), sans slash final
+export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
+
+const api = axios.create({ baseURL: `${API_URL}/api` });
+
+// Logs actifs en développement uniquement, sans le corps des requêtes (mots de passe)
+const DEBUG = import.meta.env.DEV;
+if (DEBUG) console.log('🔌 [API] Backend :', API_URL);
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
-  console.log('API Request:', config.method?.toUpperCase(), config.url, config.params || config.data || '');
+  if (DEBUG) console.log('➡️ [API]', config.method?.toUpperCase(), config.url, config.params ?? '');
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => {
+    if (DEBUG) console.log('✅ [API]', response.status, response.config.method?.toUpperCase(), response.config.url);
+    return response;
+  },
+  (error) => {
+    if (DEBUG) {
+      const route = `${error.config?.method?.toUpperCase()} ${error.config?.url}`;
+      if (error.response) {
+        console.error('❌ [API]', error.response.status, route, error.response.data?.message ?? '');
+      } else {
+        console.error(`❌ [API] Aucune réponse de ${API_URL} pour ${route} (${error.code}) : backend arrêté, mauvais port ou CORS`);
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 export interface User {
   id: number; nom: string; email: string;

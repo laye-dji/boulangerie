@@ -1,19 +1,23 @@
 
+import './env';
 import mysql from 'mysql2/promise';
-import dotenv from 'dotenv';
 import type { SignOptions } from 'jsonwebtoken';
 
-dotenv.config();
+// MySQL local : port 3306 sans TLS. Base distante (TiDB Cloud) : port 4000 avec TLS.
+// DB_PORT et DB_SSL=true|false permettent de forcer un autre réglage.
+const isLocalDb = ['localhost', '127.0.0.1', '::1'].includes(process.env.DB_HOST ?? '');
+const dbPort = Number(process.env.DB_PORT || (isLocalDb ? 3306 : 4000));
+const useSsl = process.env.DB_SSL ? process.env.DB_SSL === 'true' : !isLocalDb;
 
 // ==========================================
 // 🔍 DEBUG CONFIGURATION DATABASE
 // ==========================================
 
 console.log('======================================');
-console.log('🔧 [DB] Initialisation de TiDB Cloud');
+console.log('🔧 [DB] Initialisation de la base de données');
 
 console.log('🌐 Host:', process.env.DB_HOST || '❌ MANQUANT');
-console.log('🔌 Port:', process.env.DB_PORT || '4000 (défaut)');
+console.log('🔌 Port:', dbPort, useSsl ? '(TLS)' : '(sans TLS)');
 console.log('👤 User:', process.env.DB_USER || '❌ MANQUANT');
 console.log('🗄️ Database:', process.env.DB_NAME || '❌ MANQUANT');
 console.log('🔐 Password configuré:', !!process.env.DB_PASSWORD);
@@ -26,15 +30,12 @@ console.log('======================================');
 
 export const pool = mysql.createPool({
   host: process.env.DB_HOST,
-  port: Number(process.env.DB_PORT || 4000),
+  port: dbPort,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
 
-  ssl: {
-    minVersion: 'TLSv1.2',
-    rejectUnauthorized: true
-  },
+  ssl: useSsl ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined,
 
   waitForConnections: true,
   connectionLimit: 10,
@@ -52,7 +53,7 @@ export const testDatabaseConnection = async () => {
   try {
     console.log('');
     console.log('======================================');
-    console.log('🔄 [DB] TEST DE CONNEXION TIDB CLOUD');
+    console.log('🔄 [DB] TEST DE CONNEXION À LA BASE');
     console.log('======================================');
 
     connection = await pool.getConnection();
@@ -65,7 +66,7 @@ export const testDatabaseConnection = async () => {
 
     console.log('');
     console.log('🟢 ==================================');
-    console.log('🟢 CONNEXION À TIDB CLOUD RÉUSSIE !');
+    console.log('🟢 CONNEXION À LA BASE RÉUSSIE !');
     console.log('🟢 ==================================');
     console.log('✅ Serveur MySQL : Accessible');
     console.log('✅ Authentification : Réussie');
@@ -78,7 +79,7 @@ export const testDatabaseConnection = async () => {
     return {
       success: true,
       status: 'CONNECTED',
-      message: '🎉 Connexion à TiDB Cloud établie avec succès !',
+      message: '🎉 Connexion à la base établie avec succès !',
       database: process.env.DB_NAME,
       result: rows,
       timestamp: new Date().toISOString()
@@ -87,7 +88,7 @@ export const testDatabaseConnection = async () => {
   } catch (error: any) {
     console.error('');
     console.error('🔴 ==================================');
-    console.error('🔴 CONNEXION À TIDB CLOUD ÉCHOUÉE');
+    console.error('🔴 CONNEXION À LA BASE ÉCHOUÉE');
     console.error('🔴 ==================================');
     console.error('❌ Message:', error.message);
     console.error('❌ Code:', error.code);
@@ -97,7 +98,7 @@ export const testDatabaseConnection = async () => {
     return {
       success: false,
       status: 'DISCONNECTED',
-      message: 'Connexion à TiDB Cloud impossible',
+      message: 'Connexion à la base impossible',
       error: error.message,
       code: error.code,
       timestamp: new Date().toISOString()
